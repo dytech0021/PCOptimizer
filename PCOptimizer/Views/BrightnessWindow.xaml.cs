@@ -53,14 +53,37 @@ namespace PCOptimizer.Views
 
                 IntPtr me = new System.Windows.Interop.WindowInteropHelper(this).Handle;
                 if (me == IntPtr.Zero) return;
-                // Em outro monitor a janela não cobre o jogo: fica onde está.
-                if (MemoryNative.MonitorFromWindow(me, MemoryNative.MONITOR_DEFAULTTONEAREST)
-                    != MemoryNative.MonitorFromWindow(game, MemoryNative.MONITOR_DEFAULTTONEAREST)) return;
+                // Com um diálogo dela aberto (MessageBox, editar predefinição…), a
+                // janela fica desabilitada: escondê-la deixaria o diálogo órfão.
+                if (System.Windows.Interop.ComponentDispatcher.IsThreadModal
+                    || !MemoryNative.IsWindowEnabled(me)) return;
+                // Só sai da frente se encostar no monitor do jogo — inclusive
+                // atravessando a divisa entre dois monitores.
+                if (!OverlapsMonitorOf(me, game)) return;
 
                 Hide();
                 Logger.Info($"Brilho: janela escondida para não ficar por cima de {name}");
             }
             catch (Exception ex) { Logger.Error(ex, "Brightness.HideIfGameInFront"); }
+        }
+
+        private static bool OverlapsMonitorOf(IntPtr me, IntPtr game)
+        {
+            // Os dois retângulos em pixels físicos, como o ForegroundGameService lê.
+            IntPtr prev = MemoryOptimizerService.TrySetPerMonitorDpi();
+            try
+            {
+                IntPtr mon = MemoryNative.MonitorFromWindow(game, MemoryNative.MONITOR_DEFAULTTONEAREST);
+                var mi = new MemoryNative.MONITORINFO
+                {
+                    cbSize = (uint)System.Runtime.InteropServices.Marshal.SizeOf<MemoryNative.MONITORINFO>()
+                };
+                if (mon == IntPtr.Zero || !MemoryNative.GetMonitorInfo(mon, ref mi)
+                    || !MemoryNative.GetWindowRect(me, out var r)) return false;
+                var m = mi.rcMonitor;
+                return r.Left < m.Right && r.Right > m.Left && r.Top < m.Bottom && r.Bottom > m.Top;
+            }
+            finally { MemoryOptimizerService.RestoreDpi(prev); }
         }
 
         private bool _initialized;

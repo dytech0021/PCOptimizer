@@ -54,6 +54,16 @@ public sealed class ForegroundGamePolicyTests
             Win(owner, cls, rect: new Rect32(100, 100, 900, 700), style: Caption | ThickFrame)));
 
     [Fact]
+    public void SemBordaMasPequenaNaoConta() =>
+        Assert.False(ForegroundGamePolicy.IsGameInFront(
+            Win("scrcpy", "SDL_app", rect: new Rect32(100, 100, 900, 700), style: Popup)));
+
+    [Fact]
+    public void DoTamanhoDoMonitorMasComBarraNaoConta() =>
+        Assert.False(ForegroundGamePolicy.IsGameInFront(
+            Win("scrcpy", "SDL_app", style: Caption | ThickFrame)));
+
+    [Fact]
     public void JogoDesconhecidoSemBordaContinuaDetectado() =>
         Assert.True(ForegroundGamePolicy.IsGameInFront(Win("JogoIndie", "SDL_app")));
 
