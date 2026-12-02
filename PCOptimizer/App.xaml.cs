@@ -13,6 +13,8 @@ namespace PCOptimizer
     {
         private BrightnessWindow? _brightnessWindow;
         private bool _firstHide = true;
+        /// <summary>Barra transparente e vigia remoto pausados por jogo na frente.</summary>
+        private static bool _backgroundPaused;
 
         protected override void OnStartup(StartupEventArgs e)
         {
@@ -81,6 +83,14 @@ namespace PCOptimizer
                 GameAwarenessService.Start();
             }
 
+            // Jogo na frente INCLUSIVE sem borda (o detector acima só vê tela
+            // cheia exclusiva). Só faz o app sair da frente — não liga o Turbo.
+            if (SettingsService.Current.GameAwareMode)
+            {
+                ForegroundGameService.Changed += _ => ApplyBackgroundPause();
+                ForegroundGameService.Start();
+            }
+
             // Otimizador de memória: lembra jogos vistos em tela cheia (só lê o
             // detector) e o automático só cria timer se estiver ligado.
             MemoryOptimizerService.Initialize();
@@ -99,8 +109,14 @@ namespace PCOptimizer
             TrayService.ExitRequested += Shutdown;
             HotkeyService.HotkeyPressed += ToggleBrightnessWindow;
 
-            // Exibe a janela flutuante de brilho automaticamente ao abrir
-            if (MainWindow != null)
+            // Exibe a janela flutuante de brilho automaticamente ao abrir — menos
+            // com um jogo na frente: sempre no topo e transparente, por cima de
+            // um jogo sem borda ela faria o dwm compor cada quadro do jogo.
+            bool gameInFront = false;
+            if (SettingsService.Current.GameAwareMode)
+                try { gameInFront = ForegroundGameService.ForegroundLooksLikeGame(out _, out _); }
+                catch (Exception ex) { Logger.Error(ex, "Startup/ForegroundGame"); }
+            if (MainWindow != null && !gameInFront)
                 MainWindow.Loaded += (_, _) => ToggleBrightnessWindow();
         }
 
@@ -121,20 +137,45 @@ namespace PCOptimizer
 
                 if (gameRunning)
                 {
-                    TaskbarTransparencyService.Pause();
                     SoftwareBrightnessService.Pause();
                     NightLightService.Pause();
+                }
+                else
+                {
+                    SoftwareBrightnessService.Resume();
+                    NightLightService.Resume();
+                }
+                ApplyBackgroundPause();
+            }
+            catch (Exception ex) { Logger.Error(ex, "OnGameStateChanged"); }
+        }
+
+        /// <summary>
+        /// Barra transparente (reaplicada a cada 2 s) e vigia do acesso remoto
+        /// pausam com jogo na frente — em tela cheia exclusiva OU sem borda.
+        /// Só age na mudança de estado, para os dois detectores não se atropelarem.
+        /// </summary>
+        private static void ApplyBackgroundPause()
+        {
+            try
+            {
+                if (!SettingsService.Current.GameAwareMode) return;
+                bool pause = GameAwarenessService.IsGameRunning || ForegroundGameService.IsActive;
+                if (pause == _backgroundPaused) return;
+                _backgroundPaused = pause;
+
+                if (pause)
+                {
+                    TaskbarTransparencyService.Pause();
                     RemoteAccessService.Pause();
                 }
                 else
                 {
                     TaskbarTransparencyService.Resume();
-                    SoftwareBrightnessService.Resume();
-                    NightLightService.Resume();
                     RemoteAccessService.Resume();
                 }
             }
-            catch (Exception ex) { Logger.Error(ex, "OnGameStateChanged"); }
+            catch (Exception ex) { Logger.Error(ex, "ApplyBackgroundPause"); }
         }
 
         /// <summary>
@@ -357,6 +398,8 @@ namespace PCOptimizer
             // ou Máximo baixou — ela não deve sobreviver ao app.
             try { MemoryOptimizerService.RestoreMemoryPriorities(block: true); }
             catch (Exception ex) { Logger.Error(ex, "OnExit/MemoryPriorities"); }
+
+            ForegroundGameService.Stop();
 
             // Restaura a barra de tarefas ao padrão (o efeito só vale com o app aberto).
             TaskbarTransparencyService.Stop();

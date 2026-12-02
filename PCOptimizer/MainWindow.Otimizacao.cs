@@ -21,6 +21,9 @@ namespace PCOptimizer
             TxtLog.Inlines.Add(new System.Windows.Documents.Run(
                 $"\n[{DateTime.Now:HH:mm:ss}] {message}"));
             LogScroller.ScrollToEnd();
+            // Também no log em arquivo: sem isso não dá para saber, depois, o que
+            // a otimização fez antes de um jogo começar a travar.
+            Logger.Info("Otimização: " + message);
         }
 
         private string FormatBytes(long bytes)
@@ -40,7 +43,7 @@ namespace PCOptimizer
             if (chk == ChkRecycleBin) return 3;
             if (chk == ChkStartup) return 20;       // interativo (janela do usuário)
             if (chk == ChkServices) return 8;
-            if (chk == ChkNetwork) return 10;
+            if (chk == ChkNetwork) return 1;
             if (chk == ChkRegistry) return 2;
             if (chk == ChkCortana) return 2;
             if (chk == ChkDefrag) return 240;
@@ -323,12 +326,12 @@ namespace PCOptimizer
 
             if (sel.Contains(ChkNetwork))
             {
-                Log("Otimizando rede...");
+                Log("Limpando o cache de DNS...");
                 StatusNetwork.Text = "⏳";
-                int steps = await Task.Run(() => NetworkOptimizer.Optimize());
+                bool ok = await Task.Run(() => NetworkOptimizer.Optimize());
                 totalSteps++;
-                SetStatus(StatusNetwork, "✅", true);
-                Log($"✅ Rede: {steps} otimizações");
+                SetStatus(StatusNetwork, ok ? "✅" : "⚠️", ok);
+                Log(ok ? "✅ Rede: cache de DNS limpo" : "⚠️ Rede: não consegui limpar o cache de DNS");
                 StepDone(ChkNetwork);
             }
 
@@ -580,12 +583,13 @@ namespace PCOptimizer
 
             if (sel.Contains(ChkGamePriority))
             {
-                Log("Aplicando prioridade máxima para jogos...");
+                Log("Conferindo a prioridade de jogos (MMCSS)...");
                 StatusGamePriority.Text = "⏳";
-                bool ok = await Task.Run(() => GamePriorityService.Apply());
+                bool ok = await Task.Run(() => GamePriorityService.RestoreDefaults());
                 totalSteps++;
                 SetStatus(StatusGamePriority, ok ? "✅" : "⚠️", ok);
-                Log(ok ? "✅ Prioridade de jogos: CPU/GPU em modo High" : "⚠️ Prioridade de jogos: requer admin");
+                Log(ok ? "✅ Prioridade de jogos: tarefa Games do MMCSS no padrão seguro do Windows"
+                       : "⚠️ Prioridade de jogos: requer admin");
                 StepDone(ChkGamePriority);
             }
 

@@ -243,7 +243,7 @@ namespace PCOptimizer.Services
         }
 
         /// <summary>Lê o que importa de uma janela, sem abrir o processo dono.</summary>
-        private static WindowFacts? ReadWindowFacts(IntPtr hwnd, int pid, string name)
+        internal static WindowFacts? ReadWindowFacts(IntPtr hwnd, int pid, string name)
         {
             bool minimized = MemoryNative.IsIconic(hwnd);
             bool restoreMaximized = false;
@@ -303,20 +303,20 @@ namespace PCOptimizer.Services
         /// com o monitor em pixels reais, a thread muda de contexto só durante a
         /// leitura.
         /// </summary>
-        private static IntPtr TrySetPerMonitorDpi()
+        internal static IntPtr TrySetPerMonitorDpi()
         {
             try { return MemoryNative.SetThreadDpiAwarenessContext(MemoryNative.DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2); }
             catch { return IntPtr.Zero; }
         }
 
-        private static void RestoreDpi(IntPtr previous)
+        internal static void RestoreDpi(IntPtr previous)
         {
             if (previous == IntPtr.Zero) return;
             try { MemoryNative.SetThreadDpiAwarenessContext(previous); } catch { }
         }
 
         /// <summary>Nome do executável, abrindo o processo só para LEITURA.</summary>
-        private static string ProcessNameOf(int pid)
+        internal static string ProcessNameOf(int pid)
         {
             try
             {

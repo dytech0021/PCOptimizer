@@ -44,6 +44,25 @@ namespace PCOptimizer.Views
             public uint HdrTargetId { get; init; }
         }
 
+        private void HideIfGameInFront()
+        {
+            try
+            {
+                if (!IsVisible || !SettingsService.Current.GameAwareMode) return;
+                if (!ForegroundGameService.ForegroundLooksLikeGame(out IntPtr game, out string name)) return;
+
+                IntPtr me = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+                if (me == IntPtr.Zero) return;
+                // Em outro monitor a janela não cobre o jogo: fica onde está.
+                if (MemoryNative.MonitorFromWindow(me, MemoryNative.MONITOR_DEFAULTTONEAREST)
+                    != MemoryNative.MonitorFromWindow(game, MemoryNative.MONITOR_DEFAULTTONEAREST)) return;
+
+                Hide();
+                Logger.Info($"Brilho: janela escondida para não ficar por cima de {name}");
+            }
+            catch (Exception ex) { Logger.Error(ex, "Brightness.HideIfGameInFront"); }
+        }
+
         private bool _initialized;
         private readonly List<MonitorControl> _monitorControls = new();
         private bool _capturingHotkey;
@@ -54,6 +73,16 @@ namespace PCOptimizer.Views
         {
             InitializeComponent();
             Loaded += BrightnessWindow_Loaded;
+
+            // Ao voltar para um jogo no MESMO monitor, a janela sai da frente:
+            // sempre no topo e transparente, por cima de um jogo sem borda ela
+            // tira o jogo do Independent Flip e põe o dwm para compor cada quadro.
+            // A espera dá tempo de o jogo virar a janela da frente.
+            Deactivated += async (_, _) =>
+            {
+                await System.Threading.Tasks.Task.Delay(250);
+                HideIfGameInFront();
+            };
 
             // Fade-in + leve deslize sempre que a janela aparece
             IsVisibleChanged += (_, ev) =>
