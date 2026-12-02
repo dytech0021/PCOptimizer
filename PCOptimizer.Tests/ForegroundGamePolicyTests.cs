@@ -46,6 +46,17 @@ public sealed class ForegroundGamePolicyTests
     public void TelaCheiaQueNaoEJogoNaoConta(string owner, string cls) =>
         Assert.False(ForegroundGamePolicy.IsGameInFront(Win(owner, cls)));
 
+    [Theory]
+    [InlineData("scrcpy", "SDL_app")]                     // espelho de celular feito em SDL
+    [InlineData("VTube Studio", "UnityWndClass")]         // app feito em Unity
+    public void ClasseDeMotorEmJanelaComumSoContaParaJogoConhecido(string owner, string cls) =>
+        Assert.False(ForegroundGamePolicy.IsGameInFront(
+            Win(owner, cls, rect: new Rect32(100, 100, 900, 700), style: Caption | ThickFrame)));
+
+    [Fact]
+    public void JogoDesconhecidoSemBordaContinuaDetectado() =>
+        Assert.True(ForegroundGamePolicy.IsGameInFront(Win("JogoIndie", "SDL_app")));
+
     [Fact]
     public void JanelaMaximizadaComumNaoConta() =>
         Assert.False(ForegroundGamePolicy.IsGameInFront(Win("notepad", "Notepad", style: Caption | ThickFrame)));

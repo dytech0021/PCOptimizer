@@ -22,8 +22,9 @@ namespace PCOptimizer
                 $"\n[{DateTime.Now:HH:mm:ss}] {message}"));
             LogScroller.ScrollToEnd();
             // Também no log em arquivo: sem isso não dá para saber, depois, o que
-            // a otimização fez antes de um jogo começar a travar.
-            Logger.Info("Otimização: " + message);
+            // a otimização (e os outros cards da tela) fez antes de um jogo
+            // começar a travar.
+            Logger.Info("Tela principal: " + message.Trim());
         }
 
         private string FormatBytes(long bytes)
@@ -693,6 +694,7 @@ namespace PCOptimizer
             }
             catch (Exception ex)
             {
+                Logger.Error(ex, "BtnRun_Click");
                 Log($"\n❌ Erro inesperado durante a otimização: {ex.Message}");
                 MessageBox.Show(
                     $"Ocorreu um erro durante a otimização:\n\n{ex.Message}\n\n" +

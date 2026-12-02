@@ -14,8 +14,18 @@ namespace PCOptimizer.Services
         public static bool IsGameInFront(WindowFacts w) =>
             !w.Minimized
             && MemoryOptimizerPolicy.IsGameLikeWindow(w)
+            // A classe de janela de motor (SDL, Unity…) conta em qualquer tamanho
+            // no otimizador de memória; aqui, em janela comum, só para jogo
+            // conhecido — senão apps como o scrcpy virariam "jogo na frente".
+            && (MemoryOptimizerPolicy.IsKnownGameProcess(w.OwnerName) || CoversMonitorBorderless(w))
             && MemoryOptimizerPolicy.CanLatchAsGame(w.OwnerName)
             && GameBoostPolicy.IsPlausibleAutoTarget(MemoryOptimizerPolicy.StripExe(w.OwnerName));
+
+        /// <summary>Sem barra de título e do tamanho do monitor (2 px de folga para DPI).</summary>
+        private static bool CoversMonitorBorderless(WindowFacts w) =>
+            (w.Style & MemoryOptimizerPolicy.WS_CAPTION) != MemoryOptimizerPolicy.WS_CAPTION
+            && w.Monitor.Width > 0 && w.Monitor.Height > 0
+            && w.Rect.Width >= w.Monitor.Width - 2 && w.Rect.Height >= w.Monitor.Height - 2;
 
         /// <summary>Leituras negativas seguidas para considerar que o jogo saiu da frente.</summary>
         public const int MissesToLeave = 2;

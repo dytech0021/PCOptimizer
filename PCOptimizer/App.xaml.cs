@@ -88,6 +88,15 @@ namespace PCOptimizer
             if (SettingsService.Current.GameAwareMode)
             {
                 ForegroundGameService.Changed += _ => ApplyBackgroundPause();
+                // A cada leitura com jogo na frente (não só na entrada: a histerese
+                // não avisa de novo num alt-tab curto), a janela de brilho sai de
+                // cima do jogo. Cobre o caminho comum Steam → Jogar, em que ela já
+                // estava sem foco quando o jogo apareceu.
+                ForegroundGameService.Polled += reading =>
+                {
+                    if (reading && _brightnessWindow is { IsVisible: true, IsActive: false } w)
+                        w.HideIfGameInFront();
+                };
                 ForegroundGameService.Start();
             }
 
@@ -109,14 +118,8 @@ namespace PCOptimizer
             TrayService.ExitRequested += Shutdown;
             HotkeyService.HotkeyPressed += ToggleBrightnessWindow;
 
-            // Exibe a janela flutuante de brilho automaticamente ao abrir — menos
-            // com um jogo na frente: sempre no topo e transparente, por cima de
-            // um jogo sem borda ela faria o dwm compor cada quadro do jogo.
-            bool gameInFront = false;
-            if (SettingsService.Current.GameAwareMode)
-                try { gameInFront = ForegroundGameService.ForegroundLooksLikeGame(out _, out _); }
-                catch (Exception ex) { Logger.Error(ex, "Startup/ForegroundGame"); }
-            if (MainWindow != null && !gameInFront)
+            // Exibe a janela flutuante de brilho automaticamente ao abrir
+            if (MainWindow != null)
                 MainWindow.Loaded += (_, _) => ToggleBrightnessWindow();
         }
 

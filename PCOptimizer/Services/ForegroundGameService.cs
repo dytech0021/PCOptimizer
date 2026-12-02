@@ -31,6 +31,9 @@ namespace PCOptimizer.Services
         /// <summary>Disparado quando um jogo entra ou sai da frente.</summary>
         public static event Action<bool>? Changed;
 
+        /// <summary>Disparado a cada verificação, com a leitura crua (há jogo na frente agora?).</summary>
+        public static event Action<bool>? Polled;
+
         public static void Start()
         {
             if (_poll != null) return;
@@ -51,6 +54,9 @@ namespace PCOptimizer.Services
             string name = "";
             try { reading = ForegroundLooksLikeGame(out _, out name); }
             catch (Exception ex) { Logger.Error(ex, "ForegroundGame.Check"); reading = false; }
+
+            try { Polled?.Invoke(reading); }
+            catch (Exception ex) { Logger.Error(ex, "ForegroundGame.Polled"); }
 
             var (active, misses) = ForegroundGamePolicy.Next(IsActive, _misses, reading);
             _misses = misses;

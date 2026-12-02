@@ -44,7 +44,7 @@ namespace PCOptimizer.Views
             public uint HdrTargetId { get; init; }
         }
 
-        private void HideIfGameInFront()
+        internal void HideIfGameInFront()
         {
             try
             {
