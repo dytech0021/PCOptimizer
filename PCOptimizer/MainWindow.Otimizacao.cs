@@ -177,7 +177,6 @@ namespace PCOptimizer
             ChkSsdTrim.IsChecked = value;
             ChkWinUpdateCache.IsChecked = value;
             ChkThumbnails.IsChecked = value;
-            ChkShaderCache.IsChecked = value;
             // Games (seguras)
             ChkGameMode.IsChecked = value;
             ChkGamePriority.IsChecked = value;
@@ -186,7 +185,7 @@ namespace PCOptimizer
             ChkBootProcessors.IsChecked = value;
             // Correção de data/hora: segura e rápida, entra no "selecionar tudo".
             ChkFixDate.IsChecked = value;
-            // Nota: Hibernação, Inicialização Rápida, Reparo, Bloatware e as opções
+            // Nota: Cache de shaders, Hibernação, Inicialização Rápida, Reparo, Bloatware e as opções
             // de games com trade-off (Tela Cheia, Ponteiro, Isolamento de Núcleo)
             // ficam de fora do "selecionar tudo" — opt-in manual.
             // Mas DESMARCAR tudo limpa também os opt-in: sem isso, itens perigosos
@@ -194,6 +193,7 @@ namespace PCOptimizer
             // "desmarcar tudo" e executavam sem o usuário perceber.
             if (!value)
             {
+                ChkShaderCache.IsChecked = false;
                 ChkFastStartup.IsChecked = false;
                 ChkHibernation.IsChecked = false;
                 ChkSystemRepair.IsChecked = false;
@@ -563,7 +563,7 @@ namespace PCOptimizer
                 long bytes = await Task.Run(() => ShaderCacheService.Clean());
                 totalFreed += bytes; totalSteps++;
                 SetStatus(StatusShaderCache, "✅", true);
-                Log($"✅ Cache de shaders: {FormatBytes(bytes)} liberados");
+                Log($"✅ Cache de shaders: {FormatBytes(bytes)} liberados — as primeiras partidas podem engasgar até os jogos recompilarem");
                 StepDone(ChkShaderCache);
             }
 
@@ -649,13 +649,18 @@ namespace PCOptimizer
 
             if (sel.Contains(ChkBootProcessors))
             {
-                Log($"Maximizando núcleos de CPU no boot ({Environment.ProcessorCount} núcleos)...");
+                Log("Conferindo limite de núcleos no boot...");
                 StatusBootProcessors.Text = "⏳";
-                bool ok = await Task.Run(() => BootConfigService.SetMaxProcessors());
+                var boot = await Task.Run(() => BootConfigService.RemoveProcessorLimit());
                 totalSteps++;
+                bool ok = boot != BootProcessorsResult.Failed;
                 SetStatus(StatusBootProcessors, ok ? "✅" : "⚠️", ok);
-                Log(ok ? $"✅ Boot: {Environment.ProcessorCount} núcleos configurados via bcdedit"
-                       : "⚠️ Boot processors: requer admin");
+                Log(boot switch
+                {
+                    BootProcessorsResult.Removed => "✅ Boot: limite de núcleos removido — todos os núcleos a partir do próximo boot",
+                    BootProcessorsResult.NothingToRemove => "✅ Boot: sem limite de núcleos — o Windows já usa todos",
+                    _ => "⚠️ Boot: não consegui conferir o limite de núcleos",
+                });
                 StepDone(ChkBootProcessors);
             }
 
@@ -742,7 +747,6 @@ namespace PCOptimizer
             ChkNetwork.IsChecked = true;
             ChkGameBar.IsChecked = true;
             ChkWinUpdateCache.IsChecked = true;
-            ChkShaderCache.IsChecked = true;
             ChkServices.IsChecked = true;
             ChkCortana.IsChecked = true;
             ChkBackgroundApps.IsChecked = true;
@@ -766,7 +770,6 @@ namespace PCOptimizer
             ChkNetwork.IsChecked = true;
             ChkGameBar.IsChecked = true;
             ChkWinUpdateCache.IsChecked = true;
-            ChkShaderCache.IsChecked = true;
             ChkServices.IsChecked = true;
             ChkCortana.IsChecked = true;
             ChkBackgroundApps.IsChecked = true;
@@ -794,6 +797,7 @@ namespace PCOptimizer
                 "• Reparo do sistema SFC + DISM (~5-10 minutos)\n" +
                 "• Remoção de bloatware (apps Microsoft serão desinstalados)\n" +
                 "• Desativar Hibernação (remove o hiberfil.sys)\n" +
+                "• Limpar o cache de shaders (os jogos engasgam até recompilar)\n" +
                 "• Desativar Isolamento de Núcleo — reduz segurança do sistema\n" +
                 "• Desativar Precisão do Ponteiro — muda a sensação do mouse\n\n" +
                 "O grupo Expert ⚠️ (overclock/undervolt) NÃO é incluído — ele é 100% manual.\n\n" +

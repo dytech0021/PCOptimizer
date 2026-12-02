@@ -7,6 +7,10 @@ namespace PCOptimizer.Services
     /// Limpa os caches de shaders DirectX/NVIDIA/AMD. Os jogos recompilam os
     /// shaders na próxima execução — resolve stuttering após atualizar o
     /// driver de vídeo e libera espaço.
+    ///
+    /// Fora disso, LIMPAR CAUSA travadas: o jogo recompila os shaders durante
+    /// as primeiras partidas. Por isso o item vem desmarcado e fica fora do
+    /// "selecionar tudo" e das predefinições (só a Full marca).
     /// </summary>
     public static class ShaderCacheService
     {

@@ -3,20 +3,26 @@ using System.Diagnostics;
 
 namespace PCOptimizer.Services
 {
+    public enum BootProcessorsResult { Removed, NothingToRemove, Failed }
+
     /// <summary>
-    /// Define o número de processadores lógicos nas opções avançadas de boot
-    /// (equivalente ao MSCONFIG → Boot → Opções Avançadas → Número de Processadores).
-    /// Usa bcdedit para gravar no BCD o valor máximo disponível no sistema.
+    /// "Processadores no boot": REMOVE o limite de núcleos das opções de boot
+    /// (numproc no BCD — o mesmo que MSCONFIG → Boot → Opções Avançadas →
+    /// Número de Processadores).
+    ///
+    /// Sem esse valor o Windows já liga todos os núcleos, então gravar numproc
+    /// nunca dá ganho. E era perigoso: as versões antigas gravavam
+    /// Environment.ProcessorCount, que respeita a afinidade do próprio app —
+    /// aberto preso a menos núcleos, ele gravava um número MENOR que o real e o
+    /// Windows passava a iniciar com menos núcleos. Remover desfaz isso também.
     /// </summary>
     public static class BootConfigService
     {
-        public static bool SetMaxProcessors()
+        public static BootProcessorsResult RemoveProcessorLimit()
         {
             try
             {
-                int cores = Environment.ProcessorCount;
-                var psi = new ProcessStartInfo("bcdedit.exe",
-                    $"/set {{current}} numproc {cores}")
+                var psi = new ProcessStartInfo("bcdedit.exe", "/deletevalue {current} numproc")
                 {
                     CreateNoWindow = true,
                     UseShellExecute = false,
@@ -24,13 +30,24 @@ namespace PCOptimizer.Services
                     RedirectStandardError = true,
                 };
                 using var p = Process.Start(psi);
-                if (p == null) return false;
-                p.WaitForExit(10_000);
-                return p.ExitCode == 0;
+                if (p == null) return BootProcessorsResult.Failed;
+                string output = (p.StandardOutput.ReadToEnd() + " " + p.StandardError.ReadToEnd()).Trim();
+                if (!p.WaitForExit(10_000)) return BootProcessorsResult.Failed;
+
+                if (p.ExitCode == 0)
+                {
+                    Logger.Info("Boot: limite de núcleos (numproc) removido");
+                    return BootProcessorsResult.Removed;
+                }
+                // O app roda como administrador (app.manifest): a falha aqui é o
+                // valor não existir — não havia limite para remover.
+                Logger.Info($"Boot: nenhum limite de núcleos gravado ({output})");
+                return BootProcessorsResult.NothingToRemove;
             }
-            catch
+            catch (Exception ex)
             {
-                return false;
+                Logger.Error(ex, "BootConfig.RemoveProcessorLimit");
+                return BootProcessorsResult.Failed;
             }
         }
     }
