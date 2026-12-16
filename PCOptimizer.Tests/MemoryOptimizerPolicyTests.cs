@@ -327,6 +327,13 @@ public sealed class MemoryOptimizerPolicyTests
     public void ShellEOverlaysDePlacaNaoContam(string cls, string owner) =>
         Assert.False(MemoryOptimizerPolicy.IsGameLikeWindow(Win(Mon, cls: cls, owner: owner)));
 
+    [Theory]
+    [InlineData("msedge")]   // painel em quiosque num monitor lateral travava a otimização
+    [InlineData("chrome")]
+    [InlineData("vlc")]
+    public void NavegadorEPlayerEmTelaCheiaNaoSaoJogo(string owner) =>
+        Assert.False(MemoryOptimizerPolicy.IsGameLikeWindow(Win(Mon2, Mon2, cls: "Chrome_WidgetWin_1", owner: owner)));
+
     [Fact]
     public void JanelaOcultaPeloDwmOuDoProprioAppNaoConta()
     {

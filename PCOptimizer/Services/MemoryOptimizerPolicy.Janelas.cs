@@ -34,6 +34,10 @@ namespace PCOptimizer.Services
             if (!w.Visible || w.Cloaked || w.OwnerIsSelf) return false;
             if (IsShellClass(w.ClassName)) return false;
             if (NonGameWindowOwners.Contains(StripExe(w.OwnerName))) return false;
+            // Navegador/player/acesso remoto em tela cheia não é jogo: um painel em
+            // quiosque num monitor lateral travava a otimização para sempre. Na
+            // FRENTE, em tela cheia, o estado de notificação do Windows ainda pausa.
+            if (NeverLatchOwners.Contains(StripExe(w.OwnerName))) return false;
             if (LauncherOwners.Contains(StripExe(w.OwnerName))) return false;
             if ((w.ExStyle & (WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)) != 0) return false;
 
