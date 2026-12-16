@@ -477,7 +477,7 @@
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Margin="0,0,24,0">
                                     <TextBlock Text="Memória RAM" Style="{StaticResource SectionTitleStyle}"/>
-                                    <TextBlock Text="Devolve ao Windows a memória que está parada. Nunca roda com jogo aberto." Foreground="{DynamicResource TextSecondary}" TextWrapping="Wrap"/>
+                                    <TextBlock Text="Devolve ao Windows a memória que está parada. Com jogo aberto, só mexe no que não afeta a partida." Foreground="{DynamicResource TextSecondary}" TextWrapping="Wrap"/>
                                     <TextBlock x:Name="TxtMemUsage" Text="Lendo memória…" Foreground="{DynamicResource TextPrimary}" FontSize="13" FontWeight="SemiBold" Margin="0,12,0,6"/>
                                     <ProgressBar x:Name="BarMemUsage" Style="{StaticResource MemGaugeStyle}"/>
                                     <TextBlock x:Name="TxtMemDetail" Style="{StaticResource StatusTextStyle}" HorizontalAlignment="Left" TextWrapping="Wrap" Margin="0,6,0,0"
@@ -528,7 +528,11 @@
                                     </StackPanel>
                                     <CheckBox x:Name="ChkMemAutoIdle" Content="Só com o PC ocioso (CPU abaixo de 10% por 5 minutos)" Style="{StaticResource OptionCheckStyle}" Margin="26,8,0,0"/>
                                     <CheckBox x:Name="ChkMemAutoNotify" Content="Avisar na bandeja depois de otimizar" Style="{StaticResource OptionCheckStyle}" Margin="26,6,0,0"/>
-                                    <TextBlock Text="Nunca roda com jogo aberto (tela cheia, sem borda, em janela, minimizado ou com Game Boost ativo) e no máximo uma vez a cada 10 minutos — se o ganho não se sustentar, espera mais. Confere a memória a cada 60 s com uma leitura leve, só com o PC Optimizer aberto. O cache completo e os apps na tela nunca entram no automático; a memória modificada só a partir do nível Agressivo." Foreground="{DynamicResource TextSecondary}" FontSize="10" TextWrapping="Wrap" Margin="26,6,0,0"/>
+                                    <TextBlock Text="No máximo uma vez a cada 10 minutos — se o ganho não se sustentar, espera mais. Com jogo aberto, vale o modo jogo abaixo (ou pausa, se ele estiver desligado). Confere a memória a cada 60 s com uma leitura leve, só com o PC Optimizer aberto. O cache completo e os apps na tela nunca entram no automático; a memória modificada só a partir do nível Agressivo." Foreground="{DynamicResource TextSecondary}" FontSize="10" TextWrapping="Wrap" Margin="26,6,0,0"/>
+
+                                    <TextBlock Text="Durante o jogo" Foreground="{DynamicResource TextSecondary}" FontFamily="Cascadia Mono" FontSize="10" Margin="0,18,0,8"/>
+                                    <CheckBox x:Name="ChkMemInGame" Content="Modo jogo: otimizar com jogo aberto, sem tocar na partida" Style="{StaticResource OptionCheckStyle}"/>
+                                    <TextBlock Text="Com jogo aberto, só libera RAM de programas em segundo plano e o cache de baixa prioridade, devagar e com prioridade mínima. O jogo, a janela em uso, voz, música e anticheat nunca são tocados; o cache de texturas do jogo, a gravação no disco e os serviços ficam de fora. O automático, jogando, age só acima do limite — como gatilho de emergência. Desligado, tudo pausa enquanto houver jogo aberto." Foreground="{DynamicResource TextSecondary}" FontSize="10" TextWrapping="Wrap" Margin="26,2,0,0"/>
 
                                     <TextBlock Text="Ficam de fora de propósito: esvaziar a memória do jogo, “desfragmentar” a RAM e limpar a área de transferência — é isso que faz otimizadores de memória causarem travadas ou perderem o que você copiou." Foreground="{DynamicResource TextMuted}" FontSize="10" TextWrapping="Wrap" Margin="0,16,0,0"/>
                                 </StackPanel>

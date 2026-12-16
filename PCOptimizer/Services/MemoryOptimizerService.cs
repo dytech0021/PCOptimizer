@@ -11,7 +11,8 @@ namespace PCOptimizer.Services
     /// <summary>
     /// Otimizador de memória RAM, no estilo do Wise Memory Optimizer — mas sem o
     /// que faz esses programas atrapalharem jogos:
-    /// - nunca roda com jogo ABERTO (não só em primeiro plano);
+    /// - com jogo ABERTO (não só em primeiro plano), ou pausa ou roda só o modo
+    ///   jogo (MemoryOptimizerPolicy.InGameOps), conforme o usuário escolheu;
     /// - nunca abre o processo do jogo, nem os filhos dele;
     /// - nunca usa o "esvaziar tudo" do kernel, que não permite exceções;
     /// - mede antes e depois e diz a verdade sobre o que mudou.
@@ -147,6 +148,7 @@ namespace PCOptimizer.Services
             }
 
             Notify();
+            var prevPriority = Thread.CurrentThread.Priority;
             try
             {
                 EnsurePrivileges();
@@ -156,7 +158,8 @@ namespace PCOptimizer.Services
                 foreach (var p in processes) namesByPid[p.Pid] = p.Name;
                 var scan = ScanWindows(namesByPid);
 
-                if (IsGameOpen(scan, out string? blocker))
+                bool inGame = IsGameOpen(scan, out string? blocker);
+                if (inGame && !SettingsService.Current.MemoryAllowInGame)
                 {
                     string paused = MemoryOptimizerPolicy.PausedText(blocker);
                     if (trigger != MemoryTrigger.Auto) paused += " · " + DateTime.Now.ToString("HH:mm");
@@ -172,6 +175,15 @@ namespace PCOptimizer.Services
                 }
 
                 var plan = MemoryOptimizerPolicy.BuildPlan(configured, trigger, _canPurgeLists, _canTrimFileCache, level);
+                if (inGame)
+                {
+                    // Modo jogo: só o que não toca na partida, no ritmo do nível Leve
+                    // (os 40 maiores em segundo plano) e com a thread na prioridade
+                    // mínima — a limpeza nunca disputa CPU com o jogo.
+                    plan = MemoryOptimizerPolicy.RestrictForGame(plan);
+                    spec = MemoryOptimizerPolicy.SpecFor(MemoryLevel.Leve);
+                    Thread.CurrentThread.Priority = ThreadPriority.Lowest;
+                }
                 var before = ReadSnapshot();
                 long storeBefore = CompressionStoreBytes(processes);
 
@@ -199,7 +211,8 @@ namespace PCOptimizer.Services
                             MemoryOperation.StandbyLowPriority  => ListCommand(MemoryNative.MemoryPurgeLowPriorityStandbyList),
                             MemoryOperation.SystemFileCache     => TrimFileCache(),
                             MemoryOperation.LowerMemoryPriority => LowerPriorities(processes, ctx, scan),
-                            MemoryOperation.TrimPrograms        => TrimPass(processes, ctx, spec, TrimKind.Normal, ref trimmed),
+                            MemoryOperation.TrimPrograms        => TrimPass(processes, ctx, spec, TrimKind.Normal, ref trimmed,
+                                                                            pauseMs: inGame ? 25 : 5),
                             MemoryOperation.TrimServices        => TrimServicesPass(processes, ctx, spec, ref trimmed),
                             MemoryOperation.TrimVisibleApps     => TrimPass(processes, ctx, spec, TrimKind.VisibleApp, ref trimmed),
                             _ => MemoryNative.STATUS_SUCCESS,
@@ -229,6 +242,7 @@ namespace PCOptimizer.Services
                 var outcome = MemoryOptimizerPolicy.Classify(done, failed, noAdmin, paused: false, busy: false);
                 string text = MemoryOptimizerPolicy.DescribeResult(outcome, before, after, failed, noAdmin,
                     plan.SkippedByPolicy, DateTime.Now, extras);
+                if (inGame) text = $"Modo jogo ({MemoryOptimizerPolicy.StripExe(blocker ?? "jogo")} aberto, não foi tocado) · " + text;
                 LastResultText = text;
                 if (outcome == MemoryRunOutcome.Done) _lastRunUtc = DateTime.UtcNow;
 
@@ -246,6 +260,7 @@ namespace PCOptimizer.Services
             }
             finally
             {
+                Thread.CurrentThread.Priority = prevPriority;   // thread do pool: devolve como recebeu
                 Volatile.Write(ref _running, 0);
                 Notify();
             }

@@ -108,6 +108,9 @@ namespace PCOptimizer.Services
         public int  MemoryAutoThresholdPercent { get; set; } = MemoryOptimizerPolicy.ThresholdDefault;
         public bool MemoryAutoOnlyWhenIdle { get; set; }
         public bool MemoryAutoNotify { get; set; } = true;
+        // Com jogo aberto, roda só o modo seguro (MemoryOptimizerPolicy.InGameOps)
+        // em vez de pausar.
+        public bool MemoryAllowInGame { get; set; } = true;
         // Modo agressivo: soma todas as áreas que não afetam jogos e limpa todo
         // programa elegível a partir de 16 MB. O cache completo nunca entra.
         public bool MemoryAggressive { get; set; }   // antigo "Modo agressivo": só para migrar

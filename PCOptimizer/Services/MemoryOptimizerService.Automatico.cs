@@ -72,9 +72,10 @@ namespace PCOptimizer.Services
 
             var before = LastAutoSkip;
             var nowUtc = DateTime.UtcNow;
-            if (QuickGameCheck() || (_gamePauseUntilUtc is DateTime until && nowUtc < until))
+            bool gameOpen = QuickGameCheck() || (_gamePauseUntilUtc is DateTime until && nowUtc < until);
+            if (gameOpen) Idle.Reset();
+            if (gameOpen && !s.MemoryAllowInGame)
             {
-                Idle.Reset();
                 SetSkip(AutoSkipReason.Game, before);
                 return;
             }
@@ -101,14 +102,15 @@ namespace PCOptimizer.Services
                 Enabled: true,
                 ThresholdPercent: s.MemoryAutoThresholdPercent,
                 Snapshot: snap,
-                GameOpen: false,
+                GameOpen: gameOpen,
                 RequireIdle: s.MemoryAutoOnlyWhenIdle,
                 IsIdle: Idle.IsIdle(now),
                 NowUtc: now,
                 LastRunUtc: _lastRunUtc,
                 Cooldown: _cooldown,
                 Configured: s.MemoryOps,
-                Level: CurrentLevel));
+                Level: CurrentLevel,
+                AllowInGame: s.MemoryAllowInGame));
 
             SetSkip(decision.Reason, before);
             if (!decision.Run) return;
@@ -173,6 +175,10 @@ namespace PCOptimizer.Services
             {
                 case AutoSkipReason.Game:
                     text += " · pausado: jogo aberto";
+                    break;
+                case AutoSkipReason.BelowThreshold when s.MemoryAllowInGame
+                                                     && (GameBoostService.IsActive || GameAwarenessService.IsGameRunning):
+                    text += " · modo jogo: só age se passar do limite";
                     break;
                 case AutoSkipReason.NotIdle:
                     text += " · aguardando PC ocioso";

@@ -65,6 +65,7 @@ namespace PCOptimizer
                 ChkMemAuto.IsChecked       = s.MemoryAutoOptimize;
                 ChkMemAutoIdle.IsChecked   = s.MemoryAutoOnlyWhenIdle;
                 ChkMemAutoNotify.IsChecked = s.MemoryAutoNotify;
+                ChkMemInGame.IsChecked     = s.MemoryAllowInGame;
 
                 SldMemThreshold.IsSnapToTickEnabled = true;
                 SldMemThreshold.TickFrequency = MemoryOptimizerPolicy.ThresholdStep;
@@ -96,7 +97,7 @@ namespace PCOptimizer
                 box.Checked   += (_, _) => SaveMemorySettings();
                 box.Unchecked += (_, _) => SaveMemorySettings();
             }
-            foreach (var box in new[] { ChkMemAutoIdle, ChkMemAutoNotify })
+            foreach (var box in new[] { ChkMemAutoIdle, ChkMemAutoNotify, ChkMemInGame })
             {
                 box.Checked   += (_, _) => SaveMemorySettings();
                 box.Unchecked += (_, _) => SaveMemorySettings();
@@ -142,6 +143,7 @@ namespace PCOptimizer
                 s.MemoryAutoOptimize = ChkMemAuto.IsChecked == true;
                 s.MemoryAutoOnlyWhenIdle = ChkMemAutoIdle.IsChecked == true;
                 s.MemoryAutoNotify = ChkMemAutoNotify.IsChecked == true;
+                s.MemoryAllowInGame = ChkMemInGame.IsChecked == true;
                 s.MemoryAutoThresholdPercent = MemoryOptimizerPolicy.ClampThreshold((int)SldMemThreshold.Value);
                 SettingsService.Save();
             }
@@ -239,7 +241,8 @@ namespace PCOptimizer
         {
             try
             {
-                bool game = GameAwarenessService.IsGameRunning || GameBoostService.IsActive;
+                bool game = (GameAwarenessService.IsGameRunning || GameBoostService.IsActive)
+                            && !SettingsService.Current.MemoryAllowInGame;   // com o modo jogo, não bloqueia
                 bool anyOp = MemoryOptimizerPolicy.EffectiveOps(SettingsService.Current.MemoryOps,
                                  MemoryOptimizerService.CurrentLevel) != MemoryOperation.None;
 

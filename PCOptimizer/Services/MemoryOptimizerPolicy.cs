@@ -190,6 +190,21 @@ namespace PCOptimizer.Services
             return new MemoryPlan(ops, noAdmin, byPolicy);
         }
 
+        /// <summary>
+        /// Com jogo aberto só passa o que não toca na partida: esvaziar programas
+        /// em SEGUNDO PLANO (a árvore do jogo já é protegida), o cache em espera de
+        /// baixa prioridade (o cache de texturas do jogo é de prioridade normal) e
+        /// a prioridade de memória de quem não tem janela. Ficam de fora o cache
+        /// completo (o jogo releria do SSD), a memória modificada (rajada de
+        /// escrita no disco), o cache de arquivos, serviços e apps na tela.
+        /// </summary>
+        public const MemoryOperation InGameOps =
+            MemoryOperation.TrimPrograms | MemoryOperation.StandbyLowPriority | MemoryOperation.LowerMemoryPriority;
+
+        /// <summary>Restringe um plano ao que é seguro com jogo aberto; o resto vira "pulado por regra".</summary>
+        public static MemoryPlan RestrictForGame(MemoryPlan p) =>
+            new(p.Ops & InGameOps, p.SkippedNoAdmin & InGameOps, p.SkippedByPolicy | (p.Ops & ~InGameOps));
+
         /// <summary>Áreas marcadas, somadas às do nível.</summary>
         public static MemoryOperation EffectiveOps(MemoryOperation configured, MemoryLevel level) =>
             ((configured & UserOps) | SpecFor(level).ExtraOps) & All;
@@ -244,14 +259,17 @@ namespace PCOptimizer.Services
         public static AutoDecision DecideAuto(AutoInputs i)
         {
             if (!i.Enabled) return new(false, AutoSkipReason.Disabled);
-            if (i.GameOpen) return new(false, AutoSkipReason.Game);
+            if (i.GameOpen && !i.AllowInGame) return new(false, AutoSkipReason.Game);
             if (!i.Snapshot.IsValid) return new(false, AutoSkipReason.NoReading);
             if (i.LastRunUtc is DateTime last && i.NowUtc - last < i.Cooldown)
                 return new(false, AutoSkipReason.Cooldown);
             if (i.Snapshot.InUsePercent < ClampThreshold(i.ThresholdPercent))
                 return new(false, AutoSkipReason.BelowThreshold);
-            if (i.RequireIdle && !i.IsIdle) return new(false, AutoSkipReason.NotIdle);
-            if (BuildPlan(i.Configured, MemoryTrigger.Auto, true, true, i.Level).Ops == MemoryOperation.None)
+            // Jogando o PC nunca fica ocioso: lá vale só o limite, como gatilho de emergência.
+            if (i.RequireIdle && !i.IsIdle && !i.GameOpen) return new(false, AutoSkipReason.NotIdle);
+            var plan = BuildPlan(i.Configured, MemoryTrigger.Auto, true, true, i.Level);
+            if (i.GameOpen) plan = RestrictForGame(plan);
+            if (plan.Ops == MemoryOperation.None)
                 return new(false, EffectiveOps(i.Configured, i.Level) == MemoryOperation.None
                     ? AutoSkipReason.NothingToDo
                     : AutoSkipReason.ManualOnlyChecked);

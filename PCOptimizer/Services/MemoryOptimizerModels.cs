@@ -115,7 +115,8 @@ namespace PCOptimizer.Services
     public sealed record AutoInputs(
         bool Enabled, int ThresholdPercent, MemorySnapshot Snapshot, bool GameOpen,
         bool RequireIdle, bool IsIdle, DateTime NowUtc, DateTime? LastRunUtc,
-        TimeSpan Cooldown, MemoryOperation Configured, MemoryLevel Level = MemoryLevel.Leve);
+        TimeSpan Cooldown, MemoryOperation Configured, MemoryLevel Level = MemoryLevel.Leve,
+        bool AllowInGame = false);
 
     public readonly record struct AutoDecision(bool Run, AutoSkipReason Reason);
 

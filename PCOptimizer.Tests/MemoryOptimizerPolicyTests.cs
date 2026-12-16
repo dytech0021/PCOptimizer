@@ -119,6 +119,46 @@ public sealed class MemoryOptimizerPolicyTests
         Assert.Equal(AutoSkipReason.Game, MemoryOptimizerPolicy.DecideAuto(Auto(95, game: true)).Reason);
 
     [Fact]
+    public void ModoJogoRodaAcimaDoLimiteMesmoSemPcOcioso()
+    {
+        // Jogando o PC nunca fica ocioso: lá vale só o limite.
+        var i = Auto(95, game: true, requireIdle: true, idle: false) with { AllowInGame = true };
+        Assert.True(MemoryOptimizerPolicy.DecideAuto(i).Run);
+    }
+
+    [Fact]
+    public void ModoJogoAbaixoDoLimiteNaoRoda() =>
+        Assert.Equal(AutoSkipReason.BelowThreshold,
+            MemoryOptimizerPolicy.DecideAuto(Auto(80, game: true) with { AllowInGame = true }).Reason);
+
+    [Fact]
+    public void ModoJogoSoComAreasPerigosasNaoTemOQueFazer()
+    {
+        // Só o cache de arquivos marcado: fora de jogo o automático rodaria,
+        // com jogo aberto ele é cortado e não sobra nada.
+        var fora = Auto(95, ops: MemoryOperation.SystemFileCache);
+        Assert.True(MemoryOptimizerPolicy.DecideAuto(fora).Run);
+        var i = fora with { GameOpen = true, AllowInGame = true };
+        Assert.False(MemoryOptimizerPolicy.DecideAuto(i).Run);
+    }
+
+    [Fact]
+    public void ComJogoAbertoOPlanoNuncaTocaNoQueAfetaAPartida()
+    {
+        // Botão manual no Máximo, com tudo marcado: o máximo que um plano pode pedir.
+        var full = MemoryOptimizerPolicy.BuildPlan(MemoryOptimizerPolicy.All, MemoryTrigger.Manual,
+                                                   true, true, MemoryLevel.Maximo);
+        var game = MemoryOptimizerPolicy.RestrictForGame(full);
+
+        var proibidas = MemoryOperation.StandbyFull | MemoryOperation.ModifiedList | MemoryOperation.SystemFileCache
+                      | MemoryOperation.TrimServices | MemoryOperation.TrimVisibleApps;
+        Assert.Equal(MemoryOperation.None, game.Ops & proibidas);
+        Assert.True((game.Ops & MemoryOperation.TrimPrograms) != 0);
+        // O que foi cortado aparece como "pulado por regra", não some calado.
+        Assert.Equal(full.Ops & proibidas, game.SkippedByPolicy & proibidas);
+    }
+
+    [Fact]
     public void RespeitaOIntervaloMinimo() =>
         Assert.Equal(AutoSkipReason.Cooldown,
             MemoryOptimizerPolicy.DecideAuto(Auto(95, lastRun: Now.AddMinutes(-10))).Reason);

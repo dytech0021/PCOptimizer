@@ -139,7 +139,7 @@ namespace PCOptimizer.Services
         /// confere nome e pasta depois de abrir, e esvazia.
         /// </summary>
         private static int TrimPass(List<ProcInfo> processes, TrimContext ctx, MemoryLevelSpec spec,
-                                    TrimKind pass, ref int trimmed)
+                                    TrimKind pass, ref int trimmed, int pauseMs = 5)
         {
             var candidates = processes.Select(p => new ProcessCandidate(p.Pid, p.Name, p.SessionId, p.WorkingSet));
             // Serviços moram em System32; apps do Windows na sessão do usuário
@@ -160,8 +160,8 @@ namespace PCOptimizer.Services
                 finally { MemoryNative.CloseHandle(h); }
 
                 // Espaça as limpezas para o gravador de páginas e a compressão de
-                // memória não receberem tudo de uma vez.
-                Thread.Sleep(5);
+                // memória não receberem tudo de uma vez (mais devagar com jogo aberto).
+                Thread.Sleep(pauseMs);
             }
             return MemoryNative.STATUS_SUCCESS;
         }
