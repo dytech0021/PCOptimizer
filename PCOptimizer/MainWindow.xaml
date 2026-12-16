@@ -534,6 +534,17 @@
                                 </StackPanel>
                             </Border>
                         </Expander>
+                        <Expander x:Name="ExpMemHardware" Header="Diagnóstico da RAM" IsExpanded="False" Margin="0,0,0,14"
+                                  Foreground="{DynamicResource TextPrimary}">
+                            <Border Style="{StaticResource PanelStyle}">
+                                <StackPanel>
+                                    <TextBlock x:Name="TxtMemHwSummary" Text="Lendo os pentes…" Foreground="{DynamicResource TextSecondary}" FontFamily="Cascadia Mono" FontSize="10" Margin="0,0,0,10"/>
+                                    <TextBlock x:Name="TxtMemHwDiag" Foreground="{DynamicResource TextPrimary}" TextWrapping="Wrap" LineHeight="20"/>
+                                    <Button x:Name="BtnMemHwRefresh" Content="Analisar de novo" Style="{StaticResource ActionButtonStyle}" HorizontalAlignment="Left" Margin="0,12,0,0" Click="BtnMemHwRefresh_Click"/>
+                                    <TextBlock Text="O que limpar memória não resolve. Só leitura: nada é alterado — as correções são na BIOS ou nos drivers." Foreground="{DynamicResource TextMuted}" FontSize="10" TextWrapping="Wrap" Margin="0,10,0,0"/>
+                                </StackPanel>
+                            </Border>
+                        </Expander>
                         <TextBlock Text="Ajustes selecionáveis" Style="{StaticResource SectionTitleStyle}"/>
                         <Grid>
                             <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>

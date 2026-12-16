@@ -30,6 +30,28 @@ namespace PCOptimizer
             (ChkMemModified,     MemoryOperation.ModifiedList),
         };
 
+        /// <summary>Diagnóstico dos pentes: o cabeçalho conta os avisos para chamar atenção fechado.</summary>
+        private async Task RefreshMemoryHardwareAsync()
+        {
+            try
+            {
+                var snap = await Task.Run(MemoryHardwareService.Read);
+                var diag = MemoryHardwareService.Diagnose(snap);
+                int warns = diag.Count(d => !d.Ok);
+                TxtMemHwSummary.Text = MemoryHardwareService.Summary(snap);
+                TxtMemHwDiag.Text = string.Join("\n", diag.Select(d => (d.Ok ? "✅ " : "⚠️ ") + d.Text));
+                ExpMemHardware.Header = warns == 0 ? "Diagnóstico da RAM — tudo certo"
+                    : $"Diagnóstico da RAM — {warns} aviso{(warns > 1 ? "s" : "")}";
+            }
+            catch (Exception ex)
+            {
+                Logger.Error(ex, "RefreshMemoryHardwareAsync");
+                TxtMemHwSummary.Text = "Não consegui ler a memória";
+            }
+        }
+
+        private async void BtnMemHwRefresh_Click(object sender, RoutedEventArgs e) => await RefreshMemoryHardwareAsync();
+
         /// <summary>Joga as configurações salvas nos controles do Expander.</summary>
         private void LoadMemoryControls()
         {

@@ -60,6 +60,7 @@ namespace PCOptimizer
 
                 LoadMemoryControls();
                 WireMemoryEvents();
+                _ = RefreshMemoryHardwareAsync();
                 RefreshMemoryCard();
                 UpdateMemPollState();
 
