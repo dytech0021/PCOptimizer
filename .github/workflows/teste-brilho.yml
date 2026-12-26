@@ -1,0 +1,41 @@
+name: Teste da barra de brilho
+
+on:
+  push:
+    branches: [ 'claude/**' ]
+    paths: [ 'PCOptimizer/**', 'tools/ui-test/**', '.github/workflows/teste-brilho.yml' ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  brilho:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        versao: [ v1.102.0, v1.103.0, v1.104.0, atual ]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        if: matrix.versao == 'atual'
+        with:
+          dotnet-version: '10.0.x'
+      - name: Compilar
+        if: matrix.versao == 'atual'
+        run: dotnet publish PCOptimizer/PCOptimizer.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o app
+      - name: Baixar versao publicada
+        if: matrix.versao != 'atual'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release download ${{ matrix.versao }} -p PCOptimizer.exe -D app
+      - name: Mexer na barra
+        shell: powershell
+        run: tools/ui-test/brilho.ps1 -Exe "$PWD\app\PCOptimizer.exe" -Label "${{ matrix.versao }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tela-${{ matrix.versao }}
+          path: tela-*.png
