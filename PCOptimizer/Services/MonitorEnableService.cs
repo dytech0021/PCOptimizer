@@ -78,10 +78,13 @@ namespace PCOptimizer.Services
 
         private const int  ENUM_CURRENT_SETTINGS = -1;
         private const uint CDS_UPDATEREGISTRY = 0x00000001;
+        private const uint CDS_SET_PRIMARY    = 0x00000010;
         private const uint CDS_NORESET        = 0x10000000;
         private const int  DM_POSITION    = 0x00000020;
         private const int  DM_PELSWIDTH   = 0x00080000;
         private const int  DM_PELSHEIGHT  = 0x00100000;
+        private const int  DM_DISPLAYFREQUENCY   = 0x00400000;
+        private const int  DM_DISPLAYORIENTATION = 0x00000080;
         private const int  DISP_CHANGE_SUCCESSFUL = 0;
 
         private const uint ATTACHED_TO_DESKTOP = 0x1;
@@ -159,24 +162,16 @@ namespace PCOptimizer.Services
                 if (AttachedCount() <= 1)
                     return (false, "Este é o único monitor ativo — não dá para desativar");
 
-                var cur = NewDevMode();
-                if (!EnumDisplaySettings(device, ENUM_CURRENT_SETTINGS, ref cur))
+                if (ReadMode(device) is not MonitorMode cur)
                     return (false, "Não consegui ler o modo atual do monitor");
 
-                // Guarda para restaurar depois
-                SettingsService.Current.DisabledMonitors[device] =
-                    $"{cur.dmPelsWidth}x{cur.dmPelsHeight}x{cur.dmDisplayFrequency}x{cur.dmPositionX}x{cur.dmPositionY}";
+                // Guarda para restaurar depois — sempre na posição do arranjo
+                // original, mesmo com "só esta tela" ativo.
+                var (dx, dy) = SoloOffset();
+                SettingsService.Current.DisabledMonitors[device] = cur.Shift(dx, dy).Format();
                 SettingsService.Save();
 
-                var dm = NewDevMode();
-                dm.dmFields      = DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT;
-                dm.dmPelsWidth   = 0;   // 0x0 = desanexa da área de trabalho
-                dm.dmPelsHeight  = 0;
-                dm.dmPositionX   = cur.dmPositionX;
-                dm.dmPositionY   = cur.dmPositionY;
-
-                int rc = ChangeDisplaySettingsEx(device, ref dm, IntPtr.Zero,
-                                                 CDS_UPDATEREGISTRY | CDS_NORESET, IntPtr.Zero);
+                int rc = StageDetach(device);
                 if (rc != DISP_CHANGE_SUCCESSFUL)
                 {
                     SettingsService.Current.DisabledMonitors.Remove(device);
@@ -200,49 +195,18 @@ namespace PCOptimizer.Services
         {
             try
             {
-                int w = 0, h = 0, hz = 0, x = 0, y = 0;
-                if (SettingsService.Current.DisabledMonitors.TryGetValue(device, out var saved))
-                {
-                    var p = saved.Split('x');
-                    if (p.Length == 5)
-                    {
-                        int.TryParse(p[0], out w); int.TryParse(p[1], out h);
-                        int.TryParse(p[2], out hz); int.TryParse(p[3], out x);
-                        int.TryParse(p[4], out y);
-                    }
-                }
+                var st = SettingsService.Current;
+                // Última que faltava depois do "só esta tela": devolve o arranjo
+                // inteiro, com a principal de antes.
+                if (st.SoloLayout.Count > 0 && st.DisabledMonitors.Count == 1
+                    && st.DisabledMonitors.ContainsKey(device))
+                    return EnableAll();
 
-                // Sem registro (ou corrompido): usa o modo preferido do monitor
-                if (w <= 0 || h <= 0)
-                {
-                    var pref = NewDevMode();
-                    if (EnumDisplaySettings(device, ENUM_CURRENT_SETTINGS, ref pref)
-                        && pref.dmPelsWidth > 0)
-                    {
-                        w = pref.dmPelsWidth; h = pref.dmPelsHeight; hz = pref.dmDisplayFrequency;
-                    }
-                    else
-                    {
-                        var nat = DisplayResolutionService.GetNative(device);
-                        if (nat == null) return (false, "Não consegui descobrir a resolução do monitor");
-                        w = nat.Value.W; h = nat.Value.H;
-                    }
-                }
+                if (SavedOrNativeMode(device) is not MonitorMode mode)
+                    return (false, "Não consegui descobrir a resolução do monitor");
 
-                var dm = NewDevMode();
-                dm.dmFields      = DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT;
-                dm.dmPelsWidth   = w;
-                dm.dmPelsHeight  = h;
-                dm.dmPositionX   = x;
-                dm.dmPositionY   = y;
-                if (hz > 0)
-                {
-                    dm.dmFields |= 0x00400000; // DM_DISPLAYFREQUENCY
-                    dm.dmDisplayFrequency = hz;
-                }
-
-                int rc = ChangeDisplaySettingsEx(device, ref dm, IntPtr.Zero,
-                                                 CDS_UPDATEREGISTRY | CDS_NORESET, IntPtr.Zero);
+                var (dx, dy) = SoloOffset();
+                int rc = StageAttach(device, mode.Shift(-dx, -dy), primary: false);
                 if (rc != DISP_CHANGE_SUCCESSFUL)
                     return (false, $"O Windows recusou reativar (código {rc})");
 
@@ -260,8 +224,252 @@ namespace PCOptimizer.Services
         }
 
         /// <summary>Efetiva as mudanças acumuladas com CDS_NORESET.</summary>
-        private static void Apply()
+        private static int Apply()
             => ChangeDisplaySettingsEx(null, IntPtr.Zero, IntPtr.Zero, 0, IntPtr.Zero);
+
+        private static MonitorMode? ReadMode(string device)
+        {
+            var cur = NewDevMode();
+            return EnumDisplaySettings(device, ENUM_CURRENT_SETTINGS, ref cur) && cur.dmPelsWidth > 0
+                ? new MonitorMode(cur.dmPelsWidth, cur.dmPelsHeight, cur.dmDisplayFrequency,
+                                  cur.dmPositionX, cur.dmPositionY, cur.dmDisplayOrientation)
+                : null;
+        }
+
+        /// <summary>Modo guardado; sem registro (ou corrompido), o preferido do monitor.</summary>
+        private static MonitorMode? SavedOrNativeMode(string device)
+        {
+            var st = SettingsService.Current;
+            if (st.DisabledMonitors.TryGetValue(device, out var saved)
+                && MonitorMode.Parse(saved) is MonitorMode m) return m;
+            if (ReadMode(device) is MonitorMode cur) return cur;
+            return DisplayResolutionService.GetNative(device) is { } nat
+                ? new MonitorMode(nat.W, nat.H, 0, 0, 0) : null;
+        }
+
+        /// <summary>Prepara (sem efetivar) uma tela na área de trabalho.</summary>
+        private static int StageAttach(string device, MonitorMode m, bool primary)
+        {
+            var dm = NewDevMode();
+            dm.dmFields     = DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYORIENTATION;
+            dm.dmPelsWidth  = m.Width;
+            dm.dmPelsHeight = m.Height;
+            dm.dmPositionX  = m.X;
+            dm.dmPositionY  = m.Y;
+            dm.dmDisplayOrientation = m.Orientation;
+            if (m.Hz > 0)
+            {
+                dm.dmFields |= DM_DISPLAYFREQUENCY;
+                dm.dmDisplayFrequency = m.Hz;
+            }
+            return ChangeDisplaySettingsEx(device, ref dm, IntPtr.Zero,
+                CDS_UPDATEREGISTRY | CDS_NORESET | (primary ? CDS_SET_PRIMARY : 0), IntPtr.Zero);
+        }
+
+        /// <summary>Prepara (sem efetivar) a retirada de uma tela: modo 0x0 desanexa.</summary>
+        private static int StageDetach(string device)
+        {
+            var dm = NewDevMode();
+            dm.dmFields = DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT;
+            return ChangeDisplaySettingsEx(device, ref dm, IntPtr.Zero,
+                CDS_UPDATEREGISTRY | CDS_NORESET, IntPtr.Zero);
+        }
+
+        // ── Deixar só uma tela ────────────────────────────────────────────────
+
+        private static Dictionary<string, MonitorMode> SoloLayout()
+        {
+            var d = new Dictionary<string, MonitorMode>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (device, text) in SettingsService.Current.SoloLayout)
+                if (MonitorMode.Parse(text) is MonitorMode m) d[device] = m;
+            return d;
+        }
+
+        private static (int Dx, int Dy) SoloOffset()
+        {
+            string? solo = SettingsService.Current.SoloMonitor;
+            return solo == null ? (0, 0) : MonitorLayoutPolicy.Offset(SoloLayout(), solo, ReadMode(solo));
+        }
+
+        /// <summary>Como as telas e as configurações estavam, para desfazer na hora.</summary>
+        public sealed class Snapshot
+        {
+            internal Dictionary<string, MonitorMode> Attached { get; } = new(StringComparer.OrdinalIgnoreCase);
+            internal string? Primary { get; set; }
+            internal string? Solo { get; init; }
+            internal string? PrevPrimary { get; init; }
+            internal Dictionary<string, string> Layout { get; init; } = new();
+            internal Dictionary<string, string> Disabled { get; init; } = new();
+        }
+
+        private static Snapshot? TakeSnapshot()
+        {
+            var st = SettingsService.Current;
+            var s = new Snapshot
+            {
+                Solo = st.SoloMonitor, PrevPrimary = st.SoloPrevPrimary,
+                Layout = new(st.SoloLayout), Disabled = new(st.DisabledMonitors)
+            };
+            foreach (var d in ListAll())
+            {
+                if (!d.Attached) continue;
+                if (ReadMode(d.Device) is not MonitorMode m) return null;
+                s.Attached[d.Device] = m;
+                if (d.Primary) s.Primary = d.Device;
+            }
+            return s.Attached.Count > 0 && s.Primary != null ? s : null;
+        }
+
+        /// <summary>Prepara as telas pedidas, retira as outras e efetiva de uma vez.</summary>
+        private static int ApplyLayout(IReadOnlyDictionary<string, MonitorMode> wanted, string primary)
+        {
+            int rc = StageAttach(primary, wanted[primary], primary: true);
+            if (rc != DISP_CHANGE_SUCCESSFUL) return rc;
+            foreach (var (device, mode) in wanted)
+            {
+                if (device.Equals(primary, StringComparison.OrdinalIgnoreCase)) continue;
+                rc = StageAttach(device, mode, primary: false);
+                if (rc != DISP_CHANGE_SUCCESSFUL) return rc;
+            }
+            foreach (var d in ListAll())
+            {
+                if (!d.Attached || wanted.ContainsKey(d.Device)) continue;
+                rc = StageDetach(d.Device);
+                if (rc != DISP_CHANGE_SUCCESSFUL) return rc;
+            }
+            return Apply();
+        }
+
+        /// <summary>
+        /// Deixa ativa SÓ a tela escolhida, que vira a principal. Guarda o arranjo
+        /// de todas para <see cref="EnableAll"/>. Se o Windows recusar qualquer
+        /// passo, tudo volta como estava.
+        /// </summary>
+        public static (bool Ok, string Message, Snapshot? Undo) KeepOnly(string device)
+        {
+            try
+            {
+                if (TakeSnapshot() is not Snapshot before)
+                    return (false, "Não consegui ler o arranjo atual das telas", null);
+                if (before.Attached.Count == 1 && before.Attached.ContainsKey(device))
+                    return (false, "Esta já é a única tela ativa", null);
+
+                var layout = SoloLayout();
+                MonitorMode? found = layout.TryGetValue(device, out var l) ? l
+                    : before.Attached.TryGetValue(device, out var a) ? a : SavedOrNativeMode(device);
+                if (found is not MonitorMode target)
+                    return (false, "Não consegui descobrir a resolução do monitor", null);
+
+                var original = MonitorLayoutPolicy.MergeOriginal(
+                    layout, before.Solo, before.Attached, device, target);
+                // O modo em uso agora vale mais que o guardado; a posição é sempre (0,0).
+                var now = before.Attached.TryGetValue(device, out var cur) ? cur : target;
+
+                // Grava ANTES de mexer: se o app cair no meio, "Reativar todas" ainda sabe voltar.
+                var st = SettingsService.Current;
+                st.SoloMonitor = device;
+                st.SoloPrevPrimary = before.Solo != null ? before.PrevPrimary : before.Primary;
+                st.SoloLayout = new();
+                foreach (var (d, m) in original) st.SoloLayout[d] = m.Format();
+                foreach (var d in before.Attached.Keys) st.DisabledMonitors[d] = original[d].Format();
+                st.DisabledMonitors.Remove(device);
+                SettingsService.Save();
+
+                int rc = ApplyLayout(new Dictionary<string, MonitorMode>(StringComparer.OrdinalIgnoreCase)
+                    { [device] = now with { X = 0, Y = 0 } }, device);
+                MonitorService.MarkDisplaysChanged();
+                if (rc != DISP_CHANGE_SUCCESSFUL)
+                {
+                    Undo(before);
+                    return (false, $"O Windows recusou deixar só esta tela (código {rc})", null);
+                }
+                Logger.Info($"Telas: só {device} ativa ({before.Attached.Count} antes)");
+                return (true, "Só a tela escolhida está ativa", before);
+            }
+            catch (Exception ex)
+            {
+                Logger.Error(ex, "MonitorEnableService.KeepOnly");
+                return (false, "Erro: " + ex.Message, null);
+            }
+        }
+
+        /// <summary>Volta exatamente ao que era antes do <see cref="KeepOnly"/>.</summary>
+        public static (bool Ok, string Message) Undo(Snapshot before)
+        {
+            try
+            {
+                int rc = ApplyLayout(before.Attached, before.Primary!);
+                MonitorService.MarkDisplaysChanged();
+                if (rc != DISP_CHANGE_SUCCESSFUL)
+                {
+                    Logger.Warn($"Telas: desfazer recusado (código {rc}) — estendendo todas");
+                    if (!MonitorTopologyService.ExtendAll())
+                        return (false, "Não consegui desfazer — use Win + P → Estender");
+                }
+                var st = SettingsService.Current;
+                st.SoloMonitor = before.Solo;
+                st.SoloPrevPrimary = before.PrevPrimary;
+                st.SoloLayout = new(before.Layout);
+                st.DisabledMonitors = new(before.Disabled);
+                SettingsService.Save();
+                return (true, "Desfeito — as telas voltaram como estavam");
+            }
+            catch (Exception ex)
+            {
+                Logger.Error(ex, "MonitorEnableService.Undo");
+                return (false, "Erro: " + ex.Message);
+            }
+        }
+
+        /// <summary>Reativa todas as telas que o app desativou, no arranjo original.</summary>
+        public static (bool Ok, string Message) EnableAll()
+        {
+            try
+            {
+                var st = SettingsService.Current;
+                var wanted = SoloLayout();
+                if (wanted.Count == 0)
+                {
+                    int total = st.DisabledMonitors.Count, n = EnableAllSaved();
+                    return (n == total, n == total ? "Todas as telas reativadas" : $"{n} de {total} telas reativadas");
+                }
+
+                foreach (var (d, text) in st.DisabledMonitors)
+                    if (MonitorMode.Parse(text) is MonitorMode m) wanted.TryAdd(d, m);
+                // Tela ligada por fora enquanto isso: fica, na posição equivalente.
+                var (dx, dy) = SoloOffset();
+                foreach (var d in ListAll())
+                    if (d.Attached && ReadMode(d.Device) is MonitorMode m) wanted.TryAdd(d.Device, m.Shift(dx, dy));
+
+                string primary = st.SoloPrevPrimary != null && wanted.ContainsKey(st.SoloPrevPrimary)
+                    ? st.SoloPrevPrimary : st.SoloMonitor!;
+                wanted[primary] = wanted[primary] with { X = 0, Y = 0 };
+
+                int rc = ApplyLayout(wanted, primary);
+                MonitorService.MarkDisplaysChanged();
+                string msg = "Todas as telas reativadas";
+                if (rc != DISP_CHANGE_SUCCESSFUL)
+                {
+                    // Saída renumerada ou monitor desplugado: o Windows ainda sabe estender.
+                    Logger.Warn($"Telas: arranjo original recusado (código {rc}) — estendendo todas");
+                    if (!MonitorTopologyService.ExtendAll())
+                        return (false, $"O Windows recusou reativar (código {rc}) — use Win + P → Estender");
+                    msg = "Telas reativadas — confira a posição delas no Windows";
+                }
+
+                st.SoloMonitor = null;
+                st.SoloPrevPrimary = null;
+                st.SoloLayout = new();
+                st.DisabledMonitors = new();
+                SettingsService.Save();
+                return (true, msg);
+            }
+            catch (Exception ex)
+            {
+                Logger.Error(ex, "MonitorEnableService.EnableAll");
+                return (false, "Erro: " + ex.Message);
+            }
+        }
 
         /// <summary>Reativa TUDO que o app desativou — saída de emergência.</summary>
         public static int EnableAllSaved()

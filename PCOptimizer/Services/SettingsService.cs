@@ -119,9 +119,19 @@ namespace PCOptimizer.Services
         public MemoryLevel? MemoryLevel { get; set; }
 
         // Monitores desativados pelo app: device (\\.\DISPLAYn) →
-        // "LARGURAxALTURAxHZxPOSXxPOSY" de antes, para a reativação devolver a
-        // tela ao mesmo lugar
+        // "LARGURAxALTURAxHZxPOSXxPOSYxORIENTAÇÃO" de antes, para a reativação
+        // devolver a tela ao mesmo lugar
         public Dictionary<string, string> DisabledMonitors { get; set; } = new();
+
+        // "Deixar só esta tela": a tela escolhida, a principal de antes e o
+        // arranjo original de todas (mesmo formato), para "Reativar todas"
+        public string? SoloMonitor { get; set; }
+        public string? SoloPrevPrimary { get; set; }
+        public Dictionary<string, string> SoloLayout { get; set; } = new();
+
+        // Último nome conhecido de cada saída: a tela desativada some das
+        // leituras, e sem isto apareceria como "Generic PnP Monitor"
+        public Dictionary<string, string> MonitorDeviceNames { get; set; } = new();
 
         // Modo 16:9 com barras pretas (jogos) por monitor ultrawide:
         // HardwareId → "LARGURAxALTURAxHZ" da resolução original, para reverter

@@ -204,6 +204,8 @@ namespace PCOptimizer.Views
                     : entries.Count == 1 ? "1 monitor" : $"{entries.Count} monitores";
 
                 BuildMonitorPanels(entries);
+                RememberDisplayNames(entries);
+                if (DisplaysPanel.Visibility == Visibility.Visible) BuildDisplayToggles();
                 SoftwareBrightnessService.SynchronizeMonitors(entries);
 
                 TxtStatus.Text = isWmi ? "Modo notebook — somente brilho disponível"
