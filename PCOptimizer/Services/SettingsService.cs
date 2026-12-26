@@ -133,6 +133,10 @@ namespace PCOptimizer.Services
         // leituras, e sem isto apareceria como "Generic PnP Monitor"
         public Dictionary<string, string> MonitorDeviceNames { get; set; } = new();
 
+        // Modelo que cada monitor informou pelo DDC/CI (caminho da interface →
+        // modelo): a consulta leva mais de 1 s, e a resposta não muda
+        public Dictionary<string, string> MonitorDdcModels { get; set; } = new();
+
         // Modo 16:9 com barras pretas (jogos) por monitor ultrawide:
         // HardwareId → "LARGURAxALTURAxHZ" da resolução original, para reverter
         public Dictionary<string, string> GameArPrevMode { get; set; } = new();

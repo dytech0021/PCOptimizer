@@ -4,6 +4,8 @@ using System.Linq;
 using System.Management;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace PCOptimizer.Services
 {
@@ -165,23 +167,56 @@ namespace PCOptimizer.Services
         /// Retorna "" quando o monitor não informa o modelo.
         /// </summary>
         // O modelo nunca muda para um mesmo monitor, e a consulta é lenta (ida e
-        // volta no barramento DDC). Guarda por monitor e só refaz se o vídeo mudar.
+        // volta no barramento DDC, mais de 1 s em alguns). A chave é o caminho da
+        // interface, que identifica monitor + conector: vale entre mudanças de
+        // vídeo e entre execuções (ver PersistModels).
         private static readonly Dictionary<string, string> _ddcModelCache =
             new(StringComparer.OrdinalIgnoreCase);
 
         private static string GetDdcModelCached(string key, IntPtr hPhysicalMonitor)
         {
-            if (!string.IsNullOrEmpty(key))
-            {
-                lock (_ddcModelCache)
-                    if (_ddcModelCache.TryGetValue(key, out var hit)) return hit;
-            }
+            if (TryGetKnownModel(key, out string known)) return known;
 
             string model = GetDdcModel(hPhysicalMonitor);
 
             if (!string.IsNullOrEmpty(key))
                 lock (_ddcModelCache) _ddcModelCache[key] = model;
             return model;
+        }
+
+        private static bool TryGetKnownModel(string key, out string model)
+        {
+            lock (_ddcModelCache)
+            {
+                if (!_savedModelsLoaded)
+                {
+                    _savedModelsLoaded = true;
+                    foreach (var (k, v) in SettingsService.Current.MonitorDdcModels)
+                        _ddcModelCache.TryAdd(k, v);
+                }
+                model = "";
+                return !string.IsNullOrEmpty(key) && _ddcModelCache.TryGetValue(key, out model!);
+            }
+        }
+
+        private static bool _savedModelsLoaded;
+
+        /// <summary>
+        /// Grava os modelos lidos, para a próxima execução não perguntar de novo.
+        /// Chame na thread de UI, como todo o resto que mexe nas configurações.
+        /// </summary>
+        public static void PersistModels()
+        {
+            var saved = SettingsService.Current.MonitorDdcModels;
+            bool changed = false;
+            lock (_ddcModelCache)
+                foreach (var (k, v) in _ddcModelCache)
+                    if (v.Length > 0 && (!saved.TryGetValue(k, out var old) || old != v))
+                    {
+                        saved[k] = v;
+                        changed = true;
+                    }
+            if (changed) SettingsService.Save();
         }
 
         private static string GetDdcModel(IntPtr hPhysicalMonitor)
@@ -274,7 +309,12 @@ namespace PCOptimizer.Services
                     _displayDirty = true;
                     _edidCache = null;
                     _hasWmiCache = null;
-                    lock (_ddcModelCache) _ddcModelCache.Clear();
+                    // Só os que não responderam ganham outra chance; modelo
+                    // conhecido não muda.
+                    lock (_ddcModelCache)
+                        foreach (var k in _ddcModelCache.Where(m => m.Value.Length == 0)
+                                                        .Select(m => m.Key).ToList())
+                            _ddcModelCache.Remove(k);
                     DisplayResolutionService.InvalidateNativeCache();
                     // As barras secundárias mudam junto com os monitores
                     TaskbarTransparencyService.InvalidateBarsCache();
@@ -306,6 +346,7 @@ namespace PCOptimizer.Services
         public static List<MonitorInfo> GetMonitors()
         {
             var monitors = new List<MonitorInfo>();
+            var modelKeys = new List<string>();
 
             EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (hMonitor, hdc, lprc, dwData) =>
             {
@@ -322,98 +363,114 @@ namespace PCOptimizer.Services
 
                 foreach (var pm in phys)
                 {
-                    var info = new MonitorInfo
+                    monitors.Add(new MonitorInfo
                     {
                         Handle = pm.hPhysicalMonitor,
                         LogicalHandle = hMonitor,
-                        Name = pm.szPhysicalMonitorDescription,
-                        DdcModel = GetDdcModelCached(
-                            modelKey.Length > 0 ? $"{modelKey}#{physIdx++}" : "", pm.hPhysicalMonitor)
-                    };
-
-                    uint bMin = 0, bCur = 0, bMax = 0;
-                    if (GetMonitorBrightness(pm.hPhysicalMonitor, ref bMin, ref bCur, ref bMax)
-                        && bMax > bMin)
-                    {
-                        info.MinBrightness      = bMin;
-                        info.CurrentBrightness  = bCur;
-                        info.MaxBrightness      = bMax;
-                        info.SupportsBrightness = true;
-                    }
-
-                    uint cMin = 0, cCur = 0, cMax = 0;
-                    if (GetMonitorContrast(pm.hPhysicalMonitor, ref cMin, ref cCur, ref cMax)
-                        && cMax > cMin)
-                    {
-                        info.MinContrast     = cMin;
-                        info.CurrentContrast = cCur;
-                        info.MaxContrast     = cMax;
-                        info.SupportsContrast = true;
-                    }
-
-                    // VCP 0x10 (Luminance) raw fallback — handles monitors where GetMonitorBrightness
-                    // fails or returns a zero range (e.g. KaBuM MG900 and similar DDC quirks).
-                    if (!info.SupportsBrightness &&
-                        GetVCPFeatureAndVCPFeatureReply(pm.hPhysicalMonitor, VCP_LUMINANCE,
-                            out _, out uint vcpCur, out uint vcpMax) && vcpMax > 0)
-                    {
-                        info.MinBrightness      = 0;
-                        info.CurrentBrightness  = vcpCur;
-                        info.MaxBrightness      = vcpMax;
-                        info.SupportsBrightness = true;
-                    }
-
-                    // DDC/CI falha esporadicamente (barramento I2C lento/ocupado) —
-                    // uma segunda tentativa após pausa resolve muitos casos.
-                    if (!info.SupportsBrightness && !info.SupportsContrast)
-                    {
-                        System.Threading.Thread.Sleep(120);
-
-                        if (GetMonitorBrightness(pm.hPhysicalMonitor, ref bMin, ref bCur, ref bMax)
-                            && bMax > bMin)
-                        {
-                            info.MinBrightness      = bMin;
-                            info.CurrentBrightness  = bCur;
-                            info.MaxBrightness      = bMax;
-                            info.SupportsBrightness = true;
-                        }
-                        else if (GetVCPFeatureAndVCPFeatureReply(pm.hPhysicalMonitor, VCP_LUMINANCE,
-                                     out _, out uint vcpCur2, out uint vcpMax2) && vcpMax2 > 0)
-                        {
-                            info.MinBrightness      = 0;
-                            info.CurrentBrightness  = vcpCur2;
-                            info.MaxBrightness      = vcpMax2;
-                            info.SupportsBrightness = true;
-                        }
-
-                        if (GetMonitorContrast(pm.hPhysicalMonitor, ref cMin, ref cCur, ref cMax)
-                            && cMax > cMin)
-                        {
-                            info.MinContrast      = cMin;
-                            info.CurrentContrast  = cCur;
-                            info.MaxContrast      = cMax;
-                            info.SupportsContrast = true;
-                        }
-                    }
-
-                    // Last resort: monitor responds to DDC/CI (contrast works) but brightness is
-                    // unreadable. Expose a 0-100 slider; SetMonitorBrightness/SetVCPFeature may
-                    // still work write-only.
-                    if (!info.SupportsBrightness && info.SupportsContrast)
-                    {
-                        info.SupportsBrightness = true;
-                        info.MinBrightness      = 0;
-                        info.MaxBrightness      = 100;
-                        info.CurrentBrightness  = 50;
-                    }
-
-                    monitors.Add(info);
+                        Name = pm.szPhysicalMonitorDescription
+                    });
+                    modelKeys.Add(modelKey.Length > 0 ? $"{modelKey}#{physIdx++}" : "");
                 }
-
                 return true;
             }, IntPtr.Zero);
 
+            // Cada monitor tem o próprio barramento: em paralelo, a espera é a do
+            // mais lento, não a soma de todos. Thread própria para cada um porque
+            // são chamadas que bloqueiam.
+            var reads = monitors.Select((info, i) => Task.Factory.StartNew(() =>
+            {
+                try { ReadDdc(info, modelKeys[i]); }
+                catch (Exception ex) { Logger.Error(ex, "MonitorService.ReadDdc"); }
+            }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default)).ToArray();
+            Task.WaitAll(reads);
+
             return monitors;
+        }
+
+        /// <summary>Brilho, contraste e modelo de UM monitor, pelo canal DDC/CI.</summary>
+        private static void ReadDdc(MonitorInfo info, string modelKey)
+        {
+            uint bMin = 0, bCur = 0, bMax = 0;
+            if (GetMonitorBrightness(info.Handle, ref bMin, ref bCur, ref bMax)
+                && bMax > bMin)
+            {
+                info.MinBrightness      = bMin;
+                info.CurrentBrightness  = bCur;
+                info.MaxBrightness      = bMax;
+                info.SupportsBrightness = true;
+            }
+
+            uint cMin = 0, cCur = 0, cMax = 0;
+            if (GetMonitorContrast(info.Handle, ref cMin, ref cCur, ref cMax)
+                && cMax > cMin)
+            {
+                info.MinContrast     = cMin;
+                info.CurrentContrast = cCur;
+                info.MaxContrast     = cMax;
+                info.SupportsContrast = true;
+            }
+
+            // VCP 0x10 (Luminance) raw fallback — handles monitors where GetMonitorBrightness
+            // fails or returns a zero range (e.g. KaBuM MG900 and similar DDC quirks).
+            if (!info.SupportsBrightness &&
+                GetVCPFeatureAndVCPFeatureReply(info.Handle, VCP_LUMINANCE,
+                    out _, out uint vcpCur, out uint vcpMax) && vcpMax > 0)
+            {
+                info.MinBrightness      = 0;
+                info.CurrentBrightness  = vcpCur;
+                info.MaxBrightness      = vcpMax;
+                info.SupportsBrightness = true;
+            }
+
+            // DDC/CI falha esporadicamente (barramento I2C lento/ocupado) —
+            // uma segunda tentativa após pausa resolve muitos casos.
+            if (!info.SupportsBrightness && !info.SupportsContrast)
+            {
+                System.Threading.Thread.Sleep(120);
+
+                if (GetMonitorBrightness(info.Handle, ref bMin, ref bCur, ref bMax)
+                    && bMax > bMin)
+                {
+                    info.MinBrightness      = bMin;
+                    info.CurrentBrightness  = bCur;
+                    info.MaxBrightness      = bMax;
+                    info.SupportsBrightness = true;
+                }
+                else if (GetVCPFeatureAndVCPFeatureReply(info.Handle, VCP_LUMINANCE,
+                             out _, out uint vcpCur2, out uint vcpMax2) && vcpMax2 > 0)
+                {
+                    info.MinBrightness      = 0;
+                    info.CurrentBrightness  = vcpCur2;
+                    info.MaxBrightness      = vcpMax2;
+                    info.SupportsBrightness = true;
+                }
+
+                if (GetMonitorContrast(info.Handle, ref cMin, ref cCur, ref cMax)
+                    && cMax > cMin)
+                {
+                    info.MinContrast      = cMin;
+                    info.CurrentContrast  = cCur;
+                    info.MaxContrast      = cMax;
+                    info.SupportsContrast = true;
+                }
+            }
+
+            // Last resort: monitor responds to DDC/CI (contrast works) but brightness is
+            // unreadable. Expose a 0-100 slider; SetMonitorBrightness/SetVCPFeature may
+            // still work write-only.
+            if (!info.SupportsBrightness && info.SupportsContrast)
+            {
+                info.SupportsBrightness = true;
+                info.MinBrightness      = 0;
+                info.MaxBrightness      = 100;
+                info.CurrentBrightness  = 50;
+            }
+
+            // O modelo é a pergunta mais lenta. Quem não respondeu nem brilho nem
+            // contraste não tem DDC/CI: perguntar só gastaria o tempo limite.
+            info.DdcModel = info.SupportsBrightness || info.SupportsContrast
+                ? GetDdcModelCached(modelKey, info.Handle)
+                : TryGetKnownModel(modelKey, out string known) ? known : "";
         }
 
         // ── WMI fallback (notebooks / painéis sem DDC/CI) ─────────────────────
@@ -604,15 +661,29 @@ namespace PCOptimizer.Services
 
         // ── Per-monitor API ───────────────────────────────────────────────────
 
+        // Uma leitura por vez: a janela pode abrir enquanto a leitura em segundo
+        // plano ainda roda — aí ela espera o resultado em vez de descartá-lo.
+        private static readonly object _entriesLock = new();
+
         public static List<MonitorEntry> GetMonitorEntries()
         {
+            lock (_entriesLock) return GetMonitorEntriesCore();
+        }
+
+        private static List<MonitorEntry> GetMonitorEntriesCore()
+        {
             // Re-enumera só se o vídeo mudou desde a última vez
-            if (_displayDirty)
+            bool fresh = _displayDirty;
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            if (fresh)
             {
+                _displayDirty = false;   // antes: uma mudança durante a leitura vale de novo
                 InvalidateCache();
-                _displayDirty = false;
             }
+            // Os nomes vêm do WMI (centenas de ms): correm junto com o DDC.
+            var edidTask = Task.Run(GetEdidInfosByPnpId);
             var monitors = GetCachedMonitors();
+            if (fresh) Logger.Info($"Monitores: {monitors.Count} lido(s) em {clock.ElapsedMilliseconds} ms");
             var hdrInfos = HdrService.GetAllHdrInfo();
 
             // Pure WMI path: no DDC monitors at all (notebook with no external display)
@@ -664,9 +735,7 @@ namespace PCOptimizer.Services
             }
 
             // DDC path — correlate EDID names via PnP ID, WMI fallback for uncontrollable panels
-            var edidByPnp     = GetEdidInfosByPnpId();
-            bool wmiAvailable = HasWmiMonitors();
-            int  wmiBrightness = wmiAvailable ? GetWmiBrightness() : 50;
+            var edidByPnp = edidTask.GetAwaiter().GetResult();
 
             var entries = new List<MonitorEntry>();
             for (int i = 0; i < monitors.Count; i++)
@@ -778,9 +847,9 @@ namespace PCOptimizer.Services
                 // não controla monitores externos; aplicá-lo neles fazia a barra do
                 // monitor externo mudar o brilho do painel do notebook.
                 bool isInternalPanel = hdr?.IsInternal == true;
-                if (!supportsBrightness && wmiAvailable && isInternalPanel)
+                if (!supportsBrightness && isInternalPanel && HasWmiMonitors())
                 {
-                    brightness         = wmiBrightness;
+                    brightness         = GetWmiBrightness();
                     supportsBrightness = true;
                     isWmi              = true;
                 }

@@ -205,6 +205,7 @@ namespace PCOptimizer.Views
 
                 BuildMonitorPanels(entries);
                 RememberDisplayNames(entries);
+                MonitorService.PersistModels();
                 if (DisplaysPanel.Visibility == Visibility.Visible) BuildDisplayToggles();
                 SoftwareBrightnessService.SynchronizeMonitors(entries);
 

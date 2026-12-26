@@ -118,9 +118,39 @@ namespace PCOptimizer
             TrayService.ExitRequested += Shutdown;
             HotkeyService.HotkeyPressed += ToggleBrightnessWindow;
 
+            StartMonitorPrewarm();
+
             // Exibe a janela flutuante de brilho automaticamente ao abrir
             if (MainWindow != null)
                 MainWindow.Loaded += (_, _) => ToggleBrightnessWindow();
+        }
+
+        private System.Windows.Threading.DispatcherTimer? _monitorPrewarm;
+
+        /// <summary>
+        /// Lê os monitores em segundo plano ao abrir o app e depois de cada
+        /// mudança de vídeo, para a janela de brilho já encontrar tudo pronto. A
+        /// espera junta mudanças seguidas e deixa o vídeo assentar.
+        /// </summary>
+        private void StartMonitorPrewarm()
+        {
+            _monitorPrewarm = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+            _monitorPrewarm.Tick += async (_, _) =>
+            {
+                _monitorPrewarm.Stop();
+                // Com jogo aberto, nada de conversa com os monitores: a leitura
+                // fica para quando a janela for aberta.
+                if (GameAwarenessService.IsGameRunning || ForegroundGameService.IsActive) return;
+                try
+                {
+                    await System.Threading.Tasks.Task.Run(MonitorService.GetMonitorEntries);
+                    MonitorService.PersistModels();
+                }
+                catch (Exception ex) { Logger.Error(ex, "MonitorPrewarm"); }
+            };
+            Microsoft.Win32.SystemEvents.DisplaySettingsChanged += (_, _) =>
+                Dispatcher.BeginInvoke(() => { _monitorPrewarm.Stop(); _monitorPrewarm.Start(); });
+            _monitorPrewarm.Start();
         }
 
         /// <summary>
