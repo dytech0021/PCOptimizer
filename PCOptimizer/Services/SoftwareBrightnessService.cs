@@ -52,8 +52,11 @@ namespace PCOptimizer.Services
         {
             if (Application.Current == null) return false;
             if (!Application.Current.Dispatcher.CheckAccess())
+                // Prioridade de entrada: não passa na frente do mouse nem do desenho
+                // da barra que o usuário está arrastando.
                 return Application.Current.Dispatcher.Invoke(
-                    () => SetBrightness(key, left, top, width, height, percent));
+                    () => SetBrightness(key, left, top, width, height, percent),
+                    System.Windows.Threading.DispatcherPriority.Input);
 
             percent = Math.Clamp(percent, 0, 100);
 

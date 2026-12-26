@@ -7,6 +7,15 @@ namespace PCOptimizer.Services
 {
     public static class TempCleaner
     {
+        /// <summary>
+        /// %TEMP%\.net guarda as bibliotecas que programas .NET de arquivo único
+        /// (este inclusive) extraem e só carregam quando precisam: apagar quebra
+        /// quem está aberto.
+        /// </summary>
+        internal static bool IsRuntimeExtraction(string tempPath, string file) =>
+            Path.GetRelativePath(tempPath, file).StartsWith(
+                ".net" + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+
         public static (int filesDeleted, long bytesFreed) Clean()
         {
             int deleted = 0;
@@ -29,6 +38,7 @@ namespace PCOptimizer.Services
                 {
                     foreach (var file in Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories))
                     {
+                        if (IsRuntimeExtraction(path, file)) continue;
                         try
                         {
                             var info = new FileInfo(file);

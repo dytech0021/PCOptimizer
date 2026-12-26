@@ -26,6 +26,7 @@ namespace PCOptimizer
             // Precisa vir cedo para registrar qualquer falha na inicialização.
             Logger.Init();
             HookGlobalExceptions();
+            ExeGuard.Hold();
 
             SettingsService.Load();
 
@@ -217,6 +218,28 @@ namespace PCOptimizer
         /// await observado. Tudo vai para o log. Na thread de UI marcamos como
         /// tratado para o app não fechar de imediato sem registrar.
         /// </summary>
+        private static bool _showingError;
+
+        private static void ShowUnexpectedError(Exception ex)
+        {
+            if (_showingError) return;   // um erro que se repete não empilha avisos
+            _showingError = true;
+            try
+            {
+                MessageBox.Show(
+                    ExeGuard.IsMissingProgramPart(ex)
+                        ? "Uma parte do PC Optimizer não pôde ser carregada. Isso acontece quando o " +
+                          "programa é trocado, movido ou tem os temporários apagados enquanto está aberto.\n\n" +
+                          "Feche o PC Optimizer (também na bandeja, perto do relógio) e abra de novo."
+                        : "Ocorreu um erro inesperado:\n\n" + ex.Message +
+                          "\n\nO erro foi registrado no log (clique no selo de versão " +
+                          "para copiá-lo e mandar pro suporte).",
+                    "PC Optimizer", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+            catch { /* UI indisponível — só o log */ }
+            finally { _showingError = false; }
+        }
+
         private void HookGlobalExceptions()
         {
             DispatcherUnhandledException += (_, ex) =>
@@ -225,15 +248,18 @@ namespace PCOptimizer
                 // Segura o erro: sem isso o app FECHA em silêncio. Melhor mostrar
                 // o problema e seguir vivo (o log completo fica no selo de versão).
                 ex.Handled = true;
-                try
-                {
-                    MessageBox.Show(
-                        "Ocorreu um erro inesperado:\n\n" + ex.Exception.Message +
-                        "\n\nO erro foi registrado no log (clique no selo de versão " +
-                        "para copiá-lo e mandar pro suporte).",
-                        "PC Optimizer", MessageBoxButton.OK, MessageBoxImage.Warning);
-                }
-                catch { /* UI indisponível — só o log */ }
+                ShowUnexpectedError(ex.Exception);
+            };
+
+            // A bandeja é WinForms, com tratamento próprio: sem isto o erro abre a
+            // caixa crua "Microsoft .NET" e não vai para o log. Tem de vir antes
+            // de qualquer janela WinForms.
+            System.Windows.Forms.Application.SetUnhandledExceptionMode(
+                System.Windows.Forms.UnhandledExceptionMode.CatchException);
+            System.Windows.Forms.Application.ThreadException += (_, ex) =>
+            {
+                Logger.Error(ex.Exception, "ThreadException (bandeja)");
+                ShowUnexpectedError(ex.Exception);
             };
 
             AppDomain.CurrentDomain.UnhandledException += (_, ex) =>

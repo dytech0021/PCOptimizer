@@ -68,6 +68,10 @@ namespace PCOptimizer.Services
                 ?? Process.GetCurrentProcess().MainModule!.FileName!;
             string backupPath = currentExe + ".bak";
 
+            // Depois da troca o .exe deste processo já é outro arquivo: tudo que
+            // ainda falta ler dele tem de ser lido agora.
+            ExeGuard.PrepareForSwap();
+
             // ── Etapa 1: troca em-processo ───────────────────────────────────
             // Um exe em execucao no Windows pode ser RENOMEADO (FILE_SHARE_DELETE)
             // mas nao sobrescrito. Renomear nos mesmos para .bak libera o nome

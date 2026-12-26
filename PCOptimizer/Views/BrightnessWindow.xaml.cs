@@ -31,8 +31,8 @@ namespace PCOptimizer.Views
             public TextBlock TxtBrightness { get; init; } = null!;
             public Slider? SliderContrast { get; init; }
             public TextBlock? TxtContrast { get; init; }
-            // Brilho pedido pelo slider e brilho já aplicado: a transição roda fora
-            // da thread de UI até os dois serem iguais.
+            // Valor da barra e valor já enviado: o envio roda fora da thread de UI
+            // até os dois serem iguais.
             public double TargetBrightness;
             public double AppliedBrightness;
             public bool BrightnessBusy;

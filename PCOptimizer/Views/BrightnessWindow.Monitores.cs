@@ -6,8 +6,10 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using PCOptimizer.Services;
 
 namespace PCOptimizer.Views
@@ -121,7 +123,7 @@ namespace PCOptimizer.Views
             var txtB = new TextBlock
             {
                 Text = $"{(hdrSdrPct >= 0 ? hdrSdrPct : entry.Brightness)}%",
-                FontSize = 12, FontWeight = FontWeights.Bold, Width = 38,
+                FontSize = 12, FontWeight = FontWeights.Bold, Width = 44, TextAlignment = TextAlignment.Right,
                 VerticalAlignment = VerticalAlignment.Center,
                 HorizontalAlignment = HorizontalAlignment.Right
             };
@@ -157,7 +159,7 @@ namespace PCOptimizer.Views
                 txtC = new TextBlock
                 {
                     Text = entry.SupportsContrast ? $"{entry.Contrast}%" : "N/A",
-                    FontSize = 12, FontWeight = FontWeights.Bold, Width = 38,
+                    FontSize = 12, FontWeight = FontWeights.Bold, Width = 44, TextAlignment = TextAlignment.Right,
                     VerticalAlignment = VerticalAlignment.Center,
                     HorizontalAlignment = HorizontalAlignment.Right
                 };
@@ -270,9 +272,9 @@ namespace PCOptimizer.Views
         }
 
         /// <summary>
-        /// Leva o brilho até onde o slider está, fora da thread de UI. Uma
-        /// transição por monitor: enquanto ela roda, mover o slider só muda o
-        /// destino.
+        /// Aplica o valor da barra fora da thread de UI. Um envio por monitor de
+        /// cada vez: enquanto ele acontece, mover a barra só troca o próximo valor
+        /// — o brilho nunca fica mais que um envio atrás dela.
         /// </summary>
         private async Task FollowBrightnessAsync(MonitorControl mc)
         {
@@ -280,10 +282,10 @@ namespace PCOptimizer.Views
             mc.BrightnessBusy = true;
             try
             {
-                // O laço de fora pega o valor que chegou entre o fim da transição
-                // e a volta para cá.
+                // O laço de fora pega o valor que chegou entre o último envio e a
+                // volta para cá.
                 while (mc.AppliedBrightness != mc.TargetBrightness)
-                    await Task.Run(() => RampBrightness(mc));
+                    await Task.Run(() => SendBrightness(mc));
             }
             catch (Exception ex)
             {
@@ -293,26 +295,24 @@ namespace PCOptimizer.Views
             finally { mc.BrightnessBusy = false; }
         }
 
-        private static void RampBrightness(MonitorControl mc)
+        private static void SendBrightness(MonitorControl mc)
         {
             int lastSent = -1;
             while (true)
             {
-                double target = Volatile.Read(ref mc.TargetBrightness);
-                if (mc.AppliedBrightness == target) return;
-
-                bool smooth = mc.IsSoftware || (mc.HdrEnabled && !mc.SdrUnavailable);
-                double next = BrightnessRamp.Next(mc.AppliedBrightness, target, smooth);
-                mc.AppliedBrightness = next;
+                double value = Volatile.Read(ref mc.TargetBrightness);
+                if (mc.AppliedBrightness == value) return;
+                mc.AppliedBrightness = value;
+                var clock = System.Diagnostics.Stopwatch.StartNew();
 
                 // HDR ativo: ajusta o brilho do conteúdo SDR (DDC/gamma são
                 // ignorados pelo monitor em HDR). Se a chamada falhar (Windows
                 // antigo), cai nos caminhos normais abaixo.
                 if (mc.HdrEnabled && !mc.SdrUnavailable)
                 {
-                    if (HdrService.SetSdrBrightness(mc.HdrAdapterIdLow, mc.HdrAdapterIdHigh, mc.HdrTargetId, next))
+                    if (HdrService.SetSdrBrightness(mc.HdrAdapterIdLow, mc.HdrAdapterIdHigh, mc.HdrTargetId, value))
                     {
-                        Thread.Sleep(15);
+                        Breathe(clock);
                         continue;
                     }
                     mc.SdrUnavailable = true;
@@ -321,18 +321,50 @@ namespace PCOptimizer.Views
                 if (mc.IsSoftware)
                 {
                     SoftwareBrightnessService.SetBrightness(mc.OverlayKey, mc.ScreenLeft, mc.ScreenTop,
-                        mc.ScreenWidth, mc.ScreenHeight, next);
-                    Thread.Sleep(15);
+                        mc.ScreenWidth, mc.ScreenHeight, value);
+                    Breathe(clock);
                     continue;
                 }
 
                 // Monitor e WMI só entendem passos de 1%.
-                int percent = (int)Math.Round(next);
+                int percent = (int)Math.Round(value);
                 if (percent == lastSent) continue;
                 lastSent = percent;
                 if (mc.IsWmi) MonitorService.SetWmiBrightness(percent);
                 else MonitorService.SetBrightnessForIndex(mc.Index, percent);
             }
+        }
+
+        /// <summary>
+        /// Pausa entre envios instantâneos: um quadro, ou o tempo que o envio
+        /// levou — sobra sempre metade do tempo para a tela desenhar a barra.
+        /// </summary>
+        private static void Breathe(System.Diagnostics.Stopwatch clock) =>
+            Thread.Sleep((int)Math.Clamp(clock.ElapsedMilliseconds, 15, 100));
+
+        /// <summary>
+        /// Desliza a barra até o valor (predefinições). Cada quadro passa pelo
+        /// ValueChanged, então número, barra e brilho andam juntos.
+        /// </summary>
+        private static void GlideTo(Slider slider, double value)
+        {
+            var glide = new DoubleAnimation(value, TimeSpan.FromMilliseconds(280))
+                { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
+            slider.Tag = glide;
+            glide.Completed += (_, _) =>
+            {
+                if (ReferenceEquals(slider.Tag, glide)) StopGlide(slider);
+            };
+            slider.BeginAnimation(RangeBase.ValueProperty, glide);
+        }
+
+        /// <summary>Encerra o deslize onde a barra está, devolvendo o controle ao mouse.</summary>
+        private static void StopGlide(Slider slider)
+        {
+            if (slider.Tag == null) return;
+            slider.Tag = null;
+            slider.Value = slider.Value;   // fixa o valor atual antes de soltar a animação
+            slider.BeginAnimation(RangeBase.ValueProperty, null);
         }
 
         /// <summary>
@@ -348,7 +380,7 @@ namespace PCOptimizer.Views
                 // Handled = o próprio Slider acabou de pular até o ponto clicado;
                 // clique em cima do botão segue o caminho normal.
                 if (!e.Handled || slider.Template.FindName("PART_Track", slider)
-                        is not System.Windows.Controls.Primitives.Track { Thumb: { } thumb }) return;
+                        is not Track { Thumb: { } thumb }) return;
                 slider.UpdateLayout();
                 thumb.RaiseEvent(new MouseButtonEventArgs(e.MouseDevice, e.Timestamp, MouseButton.Left)
                     { RoutedEvent = MouseLeftButtonDownEvent });
@@ -359,9 +391,12 @@ namespace PCOptimizer.Views
         {
             EnableGrabAnywhere(slider);
             var grid = new Grid { Margin = margin };
+            // O clique passa primeiro por aqui: pegar a barra no meio do deslize
+            // solta a animação antes de o Slider mexer no valor.
+            grid.PreviewMouseLeftButtonDown += (_, _) => StopGlide(slider);
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(22) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(38) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(48) });
 
             var ic = new TextBlock { Text = icon, FontSize = 14, VerticalAlignment = VerticalAlignment.Center };
             Grid.SetColumn(ic, 0);

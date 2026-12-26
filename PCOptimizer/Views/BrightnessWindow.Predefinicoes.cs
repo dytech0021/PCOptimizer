@@ -35,9 +35,9 @@ namespace PCOptimizer.Views
             // dupla e CONCORRENTE no mesmo handle DDC/CI (I2C não é thread-safe).
             foreach (var mc in _monitorControls)
             {
-                mc.SliderBrightness.Value = preset.Brightness;
-                if (mc.SliderContrast != null)
-                    mc.SliderContrast.Value = preset.Contrast;
+                GlideTo(mc.SliderBrightness, preset.Brightness);
+                if (mc.SliderContrast is { IsEnabled: true } contrast)
+                    GlideTo(contrast, preset.Contrast);
             }
 
             TxtStatus.Text = $"Preset \"{preset.Name}\" aplicado";
