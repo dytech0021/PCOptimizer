@@ -26,6 +26,8 @@ namespace PCOptimizer.Services
         // para brilho/contraste. Como vem do mesmo handle que controlamos, é
         // impossível ficar trocado entre monitores.
         public string DdcModel { get; set; } = "";
+        // Início do último comando de escrita (Environment.TickCount64)
+        public long LastWriteMs;
     }
 
     public class MonitorEntry
@@ -113,7 +115,6 @@ namespace PCOptimizer.Services
             IntPtr hMonitor, StringBuilder asciiString, uint length);
 
         private const byte VCP_LUMINANCE = 0x10;
-        private const byte VCP_CONTRAST  = 0x12;
         // VCP 0x86 "Display Scaling": 0x02 = imagem máxima SEM distorcer a
         // proporção (gera as barras pretas), 0x03 = estica para preencher.
         private const byte VCP_DISPLAY_SCALING = 0x86;
@@ -962,6 +963,23 @@ namespace PCOptimizer.Services
                 && Interlocked.CompareExchange(ref _lastReenumerate, now, last) == last;
         }
 
+        /// <summary>
+        /// Brilho e contraste do mesmo monitor dividem o barramento: um de cada
+        /// vez, com o intervalo de 50 ms que o padrão DDC/CI pede entre comandos.
+        /// Mais rápido que isso o monitor pode aceitar e descartar, e o brilho para num
+        /// valor diferente do da barra.
+        /// </summary>
+        private static bool WriteDdc(MonitorInfo m, Func<bool> write)
+        {
+            lock (m)
+            {
+                long wait = m.LastWriteMs + 50 - Environment.TickCount64;
+                if (wait > 0) Thread.Sleep((int)Math.Min(wait, 50));
+                m.LastWriteMs = Environment.TickCount64;
+                return write();
+            }
+        }
+
         private static bool TrySetBrightness(List<MonitorInfo> monitors, int i, int percent)
         {
             if (i < 0 || i >= monitors.Count) return false;
@@ -970,13 +988,8 @@ namespace PCOptimizer.Services
             uint target = m.MaxBrightness > m.MinBrightness
                 ? m.MinBrightness + (uint)((m.MaxBrightness - m.MinBrightness) * percent / 100.0)
                 : (uint)percent;
-            // O comando direto é UMA escrita; o de alto nível conversa mais com o
-            // monitor antes de escrever, e fica de reserva. Brilho e contraste do
-            // mesmo monitor dividem o barramento: um de cada vez.
-            bool ok;
-            lock (m)
-                ok = SetVCPFeature(m.Handle, VCP_LUMINANCE, target)
-                  || SetMonitorBrightness(m.Handle, target);
+            bool ok = WriteDdc(m, () => SetMonitorBrightness(m.Handle, target)
+                                        || SetVCPFeature(m.Handle, VCP_LUMINANCE, target));
             // Mantém o cache coerente: como não re-enumeramos a cada abertura da
             // janela, sem isto ela reabriria mostrando o valor antigo.
             if (ok) m.CurrentBrightness = target;
@@ -1091,10 +1104,7 @@ namespace PCOptimizer.Services
             if (!m.SupportsContrast || m.MaxContrast < m.MinContrast) return false;
             uint range = m.MaxContrast - m.MinContrast;
             uint target = m.MinContrast + (uint)(range * percent / 100.0);
-            bool ok;
-            lock (m)
-                ok = SetVCPFeature(m.Handle, VCP_CONTRAST, target)
-                  || SetMonitorContrast(m.Handle, target);
+            bool ok = WriteDdc(m, () => SetMonitorContrast(m.Handle, target));
             if (ok) m.CurrentContrast = target;   // mantém o cache coerente
             return ok;
         }

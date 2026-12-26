@@ -26,7 +26,7 @@ public static class W {
 }
 '@
 [void][W]::SetProcessDPIAware(); [void][W]::timeBeginPeriod(1)
-$A = [System.Windows.Automation.AutomationElement]; $T = [System.Windows.Automation.TreeScope]
+$AE = [System.Windows.Automation.AutomationElement]; $TS = [System.Windows.Automation.TreeScope]
 function Cond($p, $v) { New-Object System.Windows.Automation.PropertyCondition($p, $v) }
 $log = New-Object System.Collections.Generic.List[string]
 function Say($m) { $log.Add($m); Write-Host $m }
@@ -38,8 +38,8 @@ Start-Sleep 12
 if ($p.HasExited) { throw "o app fechou sozinho (codigo $($p.ExitCode))" }
 
 function Find-Brightness {
-  foreach ($w in $A::RootElement.FindAll($T::Children, (Cond $A::ProcessIdProperty $p.Id))) {
-    if ($w.FindFirst($T::Descendants, (Cond $A::AutomationIdProperty 'TxtPreset1Name'))) { return $w }
+  foreach ($w in $AE::RootElement.FindAll($TS::Children, (Cond $AE::ProcessIdProperty $p.Id))) {
+    if ($w.FindFirst($TS::Descendants, (Cond $AE::AutomationIdProperty 'TxtPreset1Name'))) { return $w }
   }
 }
 $win = Find-Brightness
@@ -51,9 +51,9 @@ if (-not $win) {
 }
 if (-not $win) { throw 'a janela de brilho nao abriu' }
 Start-Sleep 3
-$slider = $win.FindFirst($T::Descendants, (Cond $A::ControlTypeProperty ([System.Windows.Automation.ControlType]::Slider)))
+$slider = $win.FindFirst($TS::Descendants, (Cond $AE::ControlTypeProperty ([System.Windows.Automation.ControlType]::Slider)))
 if (-not $slider) { throw 'nenhuma barra na janela' }
-$thumb = $slider.FindFirst($T::Descendants, (Cond $A::ControlTypeProperty ([System.Windows.Automation.ControlType]::Thumb)))
+$thumb = $slider.FindFirst($TS::Descendants, (Cond $AE::ControlTypeProperty ([System.Windows.Automation.ControlType]::Thumb)))
 $range = $slider.GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern)
 $r = $slider.Current.BoundingRectangle; $tw = $thumb.Current.BoundingRectangle.Width
 $y = [int]($r.Y + $r.Height/2); $x0 = $r.X + $tw/2; $span = $r.Width - $tw
@@ -93,7 +93,7 @@ $ini = ThumbPct; [void][W]::SetCursorPos((X $ini), $y); Start-Sleep -Millisecond
 Say ("clique na barra em 50: valor {0:N1}" -f $range.Current.Value); Drag 50 20 'clicar e arrastar'
 
 foreach ($n in 3,1,2) {
-  $b = $win.FindFirst($T::Descendants, (Cond $A::AutomationIdProperty "TxtPreset${n}Name")).Current.BoundingRectangle
+  $b = $win.FindFirst($TS::Descendants, (Cond $AE::AutomationIdProperty "TxtPreset${n}Name")).Current.BoundingRectangle
   [void][W]::SetCursorPos([int]($b.X+$b.Width/2), [int]($b.Y+$b.Height/2)); Start-Sleep -Milliseconds 100
   [W]::Down(); [W]::Up(); $s = @()
   $t = [Diagnostics.Stopwatch]::StartNew()

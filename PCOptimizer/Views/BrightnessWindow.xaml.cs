@@ -31,15 +31,8 @@ namespace PCOptimizer.Views
             public TextBlock TxtBrightness { get; init; } = null!;
             public Slider? SliderContrast { get; init; }
             public TextBlock? TxtContrast { get; init; }
-            // Valor da barra e valor já enviado: o envio roda fora da thread de UI
-            // até os dois serem iguais.
-            public double TargetBrightness;
-            public double AppliedBrightness;
-            public bool BrightnessBusy;
-            public bool SdrUnavailable;
-            // Throttle "último valor vence": -1 = nada pendente
-            public int PendingContrast = -1;
-            public bool ContrastBusy;
+            /// <summary>O Windows recusou o "brilho do conteúdo SDR": usa o caminho comum.</summary>
+            public volatile bool SdrUnavailable;
             public string HardwareId { get; init; } = "";
             public bool SupportsHdr { get; init; }
             public bool HdrEnabled { get; set; }
