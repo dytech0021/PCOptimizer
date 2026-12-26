@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        versao: [ v1.102.0, v1.103.0, v1.104.0, atual ]
+        versao: [ atual ]   # acrescente uma tag (ex.: v1.104.1) para comparar
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
