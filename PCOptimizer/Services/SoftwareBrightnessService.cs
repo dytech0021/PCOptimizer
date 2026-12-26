@@ -1,10 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Runtime.InteropServices;
 using System.Windows;
-using System.Windows.Interop;
-using System.Windows.Media;
 
 namespace PCOptimizer.Services
 {
@@ -25,41 +22,13 @@ namespace PCOptimizer.Services
     /// </summary>
     public static class SoftwareBrightnessService
     {
-        [DllImport("user32.dll", SetLastError = true)]
-        private static extern int GetWindowLong(IntPtr hwnd, int index);
-        [DllImport("user32.dll")]
-        private static extern int SetWindowLong(IntPtr hwnd, int index, int newStyle);
-        [DllImport("user32.dll")]
-        private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter,
-            int X, int Y, int cx, int cy, uint uFlags);
-
-        [DllImport("user32.dll")]
-        private static extern bool SetWindowDisplayAffinity(IntPtr hWnd, uint affinity);
-
-        // Win10 2004+: janela fica FORA de qualquer captura de tela (AnyDesk,
-        // prints, OBS) mas continua visível localmente. Em versões antigas a
-        // chamada só falha, sem efeito colateral.
-        private const uint WDA_EXCLUDEFROMCAPTURE = 0x11;
-
-        private const int GWL_EXSTYLE = -20;
-        private const int WS_EX_TRANSPARENT = 0x20;
-        private const int WS_EX_TOOLWINDOW = 0x80;
-        private const int WS_EX_LAYERED = 0x80000;
-        private const int WS_EX_NOACTIVATE = 0x08000000;
-
-        private static readonly IntPtr HWND_TOPMOST = new(-1);
-        private const uint SWP_NOACTIVATE = 0x0010;
-        private const uint SWP_SHOWWINDOW = 0x0040;
-        private const uint SWP_NOMOVE     = 0x0002;
-        private const uint SWP_NOSIZE     = 0x0001;
-
         // Opacidade máxima do escurecimento (a 0% de brilho) — nunca preto total,
         // para o usuário sempre conseguir ver e voltar a subir o brilho.
         private const double MaxDim = 0.85;
 
         private sealed class Overlay
         {
-            public Window Window = null!;
+            public DimWindow Window = null!;
             public int Percent = 100;
         }
 
@@ -79,7 +48,7 @@ namespace PCOptimizer.Services
         /// posicionado em (left, top) com (width, height) em pixels físicos.
         /// percent 100 = sem escurecimento (overlay oculto); 0 = escurecimento máximo.
         /// </summary>
-        public static bool SetBrightness(string key, int left, int top, int width, int height, int percent)
+        public static bool SetBrightness(string key, int left, int top, int width, int height, double percent)
         {
             if (Application.Current == null) return false;
             if (!Application.Current.Dispatcher.CheckAccess())
@@ -93,12 +62,12 @@ namespace PCOptimizer.Services
             {
                 if (!_overlays.TryGetValue(key, out ov!))
                 {
-                    ov = new Overlay { Window = CreateOverlay() };
+                    ov = new Overlay { Window = new DimWindow() };
                     _overlays[key] = ov;
                 }
             }
 
-            ov.Percent = percent;
+            ov.Percent = (int)Math.Round(percent);
 
             // Brilho cheio: nada a escurecer — esconde o overlay.
             if (percent >= 100)
@@ -107,14 +76,7 @@ namespace PCOptimizer.Services
                 return true;
             }
 
-            ov.Window.Opacity = (100 - percent) / 100.0 * MaxDim;
-            if (!ov.Window.IsVisible) ov.Window.Show();
-
-            // Posiciona em pixels físicos sobre o monitor-alvo (mantém no topo,
-            // sem roubar o foco). SetWindowPos é autoritativo após o Show do WPF.
-            var hwnd = new WindowInteropHelper(ov.Window).Handle;
-            SetWindowPos(hwnd, HWND_TOPMOST, left, top, width, height,
-                SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            if (!ov.Window.Show(left, top, width, height, (100 - percent) / 100.0 * MaxDim)) return false;
             EnsureWatchdog();
             return true;
         }
@@ -144,7 +106,7 @@ namespace PCOptimizer.Services
                 foreach (string key in _overlays.Keys.Where(k => !active.Contains(k)).ToList())
                     _overlays.Remove(key);
             }
-            foreach (Overlay overlay in obsolete) overlay.Window.Close();
+            foreach (Overlay overlay in obsolete) overlay.Window.Dispose();
 
             foreach (MonitorEntry monitor in monitors)
                 if (monitor.IsSoftware)
@@ -191,50 +153,13 @@ namespace PCOptimizer.Services
                         {
                             if (o.Percent >= 100 || !o.Window.IsVisible) continue;
                             anyActive = true;
-                            var h = new WindowInteropHelper(o.Window).Handle;
-                            if (h != IntPtr.Zero)
-                                SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0,
-                                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                            o.Window.BringToTop();
                         }
                     }
                     if (!anyActive) _watchdog!.Stop(); // nada ativo — não gasta ciclos
                 };
             }
             _watchdog.Start();
-        }
-
-        private static Window CreateOverlay()
-        {
-            var w = new Window
-            {
-                WindowStyle = WindowStyle.None,
-                AllowsTransparency = true,
-                Background = Brushes.Black,
-                ShowInTaskbar = false,
-                Topmost = true,
-                ResizeMode = ResizeMode.NoResize,
-                IsHitTestVisible = false,
-                Focusable = false,
-                ShowActivated = false,
-                WindowStartupLocation = WindowStartupLocation.Manual,
-                Left = 0, Top = 0, Width = 1, Height = 1,
-                Title = "PCOptimizerDimOverlay"
-            };
-
-            w.SourceInitialized += (_, _) =>
-            {
-                var hwnd = new WindowInteropHelper(w).Handle;
-                int ex = GetWindowLong(hwnd, GWL_EXSTYLE);
-                // Click-through + não ativa + fora do Alt+Tab
-                SetWindowLong(hwnd, GWL_EXSTYLE,
-                    ex | WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE);
-                // Fora das capturas: acesso remoto (AnyDesk) e prints veem a
-                // imagem LIMPA — o escurecimento vale só para quem está na frente
-                // do monitor (senão o remoto recebia a tela escura/tingida).
-                SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
-            };
-
-            return w;
         }
 
         /// <summary>Remove todo o escurecimento de software (todos os monitores).</summary>

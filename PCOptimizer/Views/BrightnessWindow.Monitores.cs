@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -205,7 +206,9 @@ namespace PCOptimizer.Views
                 HdrEnabled       = entry.HdrEnabled,
                 HdrAdapterIdLow  = entry.HdrAdapterIdLow,
                 HdrAdapterIdHigh = entry.HdrAdapterIdHigh,
-                HdrTargetId      = entry.HdrTargetId
+                HdrTargetId      = entry.HdrTargetId,
+                TargetBrightness  = sliderB.Value,
+                AppliedBrightness = sliderB.Value
             };
             _monitorControls.Add(mc);
 
@@ -227,50 +230,24 @@ namespace PCOptimizer.Views
             if (GameArPolicy.ShouldOffer(gameAr))
                 container.Children.Add(MakeGameArButton(mc, gameAr));
 
-            // Events — aplica o primeiro valor NA HORA; durante o arraste, envia
-            // sempre o valor mais recente assim que o anterior termina (sem debounce)
-            sliderB.ValueChanged += async (_, ev) =>
+            sliderB.ValueChanged += (_, ev) =>
             {
                 if (!_initialized) return;
-                int val = (int)ev.NewValue;
-                txtB.Text = $"{val}%";
-                mc.PendingBrightness = val;
-                if (mc.BrightnessBusy) return;
-                mc.BrightnessBusy = true;
-                try
-                {
-                    while (mc.PendingBrightness >= 0)
-                    {
-                        int v = mc.PendingBrightness;
-                        mc.PendingBrightness = -1;
-                        // HDR ativo: ajusta o brilho do conteúdo SDR (DDC/gamma são
-                        // ignorados pelo monitor em HDR). Se a chamada falhar
-                        // (Windows antigo), cai nos caminhos normais abaixo.
-                        if (mc.HdrEnabled && await Task.Run(() => HdrService.SetSdrBrightness(
-                                mc.HdrAdapterIdLow, mc.HdrAdapterIdHigh, mc.HdrTargetId, v)))
-                            continue;
-                        if (mc.IsWmi)
-                            await Task.Run(() => MonitorService.SetWmiBrightness(v));
-                        else if (mc.IsSoftware)
-                            // Overlay roda na thread de UI (operação instantânea)
-                            SoftwareBrightnessService.SetBrightness(
-                                mc.OverlayKey, mc.ScreenLeft, mc.ScreenTop,
-                                mc.ScreenWidth, mc.ScreenHeight, v);
-                        else
-                            await Task.Run(() => MonitorService.SetBrightnessForIndex(mc.Index, v));
-                    }
-                }
-                catch (Exception ex) { TxtStatus.Text = $"Erro brilho: {ex.Message}"; }
-                finally { mc.BrightnessBusy = false; }
+                txtB.Text = $"{Math.Round(ev.NewValue)}%";
+                Volatile.Write(ref mc.TargetBrightness, ev.NewValue);
+                _ = FollowBrightnessAsync(mc);
             };
 
             if (sliderC != null && txtC != null)
             {
                 var capturedTxtC = txtC;
+                int lastContrast = (int)Math.Round(sliderC.Value);
                 sliderC.ValueChanged += async (_, ev) =>
                 {
                     if (!_initialized || !entry.SupportsContrast) return;
-                    int val = (int)ev.NewValue;
+                    int val = (int)Math.Round(ev.NewValue);
+                    if (val == lastContrast) return;   // arraste dentro do mesmo 1%
+                    lastContrast = val;
                     capturedTxtC.Text = $"{val}%";
                     mc.PendingContrast = val;
                     if (mc.ContrastBusy) return;
@@ -292,8 +269,95 @@ namespace PCOptimizer.Views
             return container;
         }
 
+        /// <summary>
+        /// Leva o brilho até onde o slider está, fora da thread de UI. Uma
+        /// transição por monitor: enquanto ela roda, mover o slider só muda o
+        /// destino.
+        /// </summary>
+        private async Task FollowBrightnessAsync(MonitorControl mc)
+        {
+            if (mc.BrightnessBusy) return;
+            mc.BrightnessBusy = true;
+            try
+            {
+                // O laço de fora pega o valor que chegou entre o fim da transição
+                // e a volta para cá.
+                while (mc.AppliedBrightness != mc.TargetBrightness)
+                    await Task.Run(() => RampBrightness(mc));
+            }
+            catch (Exception ex)
+            {
+                mc.AppliedBrightness = mc.TargetBrightness;
+                TxtStatus.Text = $"Erro brilho: {ex.Message}";
+            }
+            finally { mc.BrightnessBusy = false; }
+        }
+
+        private static void RampBrightness(MonitorControl mc)
+        {
+            int lastSent = -1;
+            while (true)
+            {
+                double target = Volatile.Read(ref mc.TargetBrightness);
+                if (mc.AppliedBrightness == target) return;
+
+                bool smooth = mc.IsSoftware || (mc.HdrEnabled && !mc.SdrUnavailable);
+                double next = BrightnessRamp.Next(mc.AppliedBrightness, target, smooth);
+                mc.AppliedBrightness = next;
+
+                // HDR ativo: ajusta o brilho do conteúdo SDR (DDC/gamma são
+                // ignorados pelo monitor em HDR). Se a chamada falhar (Windows
+                // antigo), cai nos caminhos normais abaixo.
+                if (mc.HdrEnabled && !mc.SdrUnavailable)
+                {
+                    if (HdrService.SetSdrBrightness(mc.HdrAdapterIdLow, mc.HdrAdapterIdHigh, mc.HdrTargetId, next))
+                    {
+                        Thread.Sleep(15);
+                        continue;
+                    }
+                    mc.SdrUnavailable = true;
+                }
+
+                if (mc.IsSoftware)
+                {
+                    SoftwareBrightnessService.SetBrightness(mc.OverlayKey, mc.ScreenLeft, mc.ScreenTop,
+                        mc.ScreenWidth, mc.ScreenHeight, next);
+                    Thread.Sleep(15);
+                    continue;
+                }
+
+                // Monitor e WMI só entendem passos de 1%.
+                int percent = (int)Math.Round(next);
+                if (percent == lastSent) continue;
+                lastSent = percent;
+                if (mc.IsWmi) MonitorService.SetWmiBrightness(percent);
+                else MonitorService.SetBrightnessForIndex(mc.Index, percent);
+            }
+        }
+
+        /// <summary>
+        /// Clicar em qualquer ponto da barra leva o controle até lá, e segurando
+        /// já arrasta — sem precisar acertar o botão.
+        /// </summary>
+        private static void EnableGrabAnywhere(Slider slider)
+        {
+            slider.IsMoveToPointEnabled = true;
+            slider.LargeChange = 10;
+            slider.AddHandler(PreviewMouseLeftButtonDownEvent, new MouseButtonEventHandler((_, e) =>
+            {
+                // Handled = o próprio Slider acabou de pular até o ponto clicado;
+                // clique em cima do botão segue o caminho normal.
+                if (!e.Handled || slider.Template.FindName("PART_Track", slider)
+                        is not System.Windows.Controls.Primitives.Track { Thumb: { } thumb }) return;
+                slider.UpdateLayout();
+                thumb.RaiseEvent(new MouseButtonEventArgs(e.MouseDevice, e.Timestamp, MouseButton.Left)
+                    { RoutedEvent = MouseLeftButtonDownEvent });
+            }), handledEventsToo: true);
+        }
+
         private static Grid MakeSliderRow(string icon, Slider slider, TextBlock txtValue, Thickness margin)
         {
+            EnableGrabAnywhere(slider);
             var grid = new Grid { Margin = margin };
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(22) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });

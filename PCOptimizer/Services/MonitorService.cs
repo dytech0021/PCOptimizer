@@ -113,6 +113,7 @@ namespace PCOptimizer.Services
             IntPtr hMonitor, StringBuilder asciiString, uint length);
 
         private const byte VCP_LUMINANCE = 0x10;
+        private const byte VCP_CONTRAST  = 0x12;
         // VCP 0x86 "Display Scaling": 0x02 = imagem máxima SEM distorcer a
         // proporção (gera as barras pretas), 0x03 = estica para preencher.
         private const byte VCP_DISPLAY_SCALING = 0x86;
@@ -929,10 +930,36 @@ namespace PCOptimizer.Services
         public static bool SetBrightnessForIndex(int monitorIndex, int percent)
         {
             percent = Math.Clamp(percent, 0, 100);
-            if (TrySetBrightness(GetCachedMonitors(), monitorIndex, percent)) return true;
+            if (TryTwice(() => TrySetBrightness(GetCachedMonitors(), monitorIndex, percent))) return true;
             // Handle pode ter ficado inválido (monitor des/reconectado) — re-enumera
+            if (!MayReenumerate()) return false;
             InvalidateCache();
             return TrySetBrightness(GetCachedMonitors(), monitorIndex, percent);
+        }
+
+        /// <summary>
+        /// Uma escrita perdida é comum no barramento DDC: repetir custa uma fração
+        /// do que custa reler todos os monitores.
+        /// </summary>
+        private static bool TryTwice(Func<bool> write)
+        {
+            if (write()) return true;
+            Thread.Sleep(40);
+            return write();
+        }
+
+        private static long _lastReenumerate = -ReenumerateEveryMs;
+        private const long ReenumerateEveryMs = 10_000;
+
+        /// <summary>
+        /// Reler tudo leva centenas de ms: no meio de um arraste, no máximo uma vez
+        /// a cada 10 s — monitor que parou de responder não pode travar o slider.
+        /// </summary>
+        private static bool MayReenumerate()
+        {
+            long now = Environment.TickCount64, last = Interlocked.Read(ref _lastReenumerate);
+            return now - last >= ReenumerateEveryMs
+                && Interlocked.CompareExchange(ref _lastReenumerate, now, last) == last;
         }
 
         private static bool TrySetBrightness(List<MonitorInfo> monitors, int i, int percent)
@@ -943,8 +970,13 @@ namespace PCOptimizer.Services
             uint target = m.MaxBrightness > m.MinBrightness
                 ? m.MinBrightness + (uint)((m.MaxBrightness - m.MinBrightness) * percent / 100.0)
                 : (uint)percent;
-            bool ok = SetMonitorBrightness(m.Handle, target)
-                   || SetVCPFeature(m.Handle, VCP_LUMINANCE, target);
+            // O comando direto é UMA escrita; o de alto nível conversa mais com o
+            // monitor antes de escrever, e fica de reserva. Brilho e contraste do
+            // mesmo monitor dividem o barramento: um de cada vez.
+            bool ok;
+            lock (m)
+                ok = SetVCPFeature(m.Handle, VCP_LUMINANCE, target)
+                  || SetMonitorBrightness(m.Handle, target);
             // Mantém o cache coerente: como não re-enumeramos a cada abertura da
             // janela, sem isto ela reabriria mostrando o valor antigo.
             if (ok) m.CurrentBrightness = target;
@@ -1046,7 +1078,8 @@ namespace PCOptimizer.Services
         public static bool SetContrastForIndex(int monitorIndex, int percent)
         {
             percent = Math.Clamp(percent, 0, 100);
-            if (TrySetContrast(GetCachedMonitors(), monitorIndex, percent)) return true;
+            if (TryTwice(() => TrySetContrast(GetCachedMonitors(), monitorIndex, percent))) return true;
+            if (!MayReenumerate()) return false;
             InvalidateCache();
             return TrySetContrast(GetCachedMonitors(), monitorIndex, percent);
         }
@@ -1058,7 +1091,10 @@ namespace PCOptimizer.Services
             if (!m.SupportsContrast || m.MaxContrast < m.MinContrast) return false;
             uint range = m.MaxContrast - m.MinContrast;
             uint target = m.MinContrast + (uint)(range * percent / 100.0);
-            bool ok = SetMonitorContrast(m.Handle, target);
+            bool ok;
+            lock (m)
+                ok = SetVCPFeature(m.Handle, VCP_CONTRAST, target)
+                  || SetMonitorContrast(m.Handle, target);
             if (ok) m.CurrentContrast = target;   // mantém o cache coerente
             return ok;
         }

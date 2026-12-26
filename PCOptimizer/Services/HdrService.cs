@@ -406,7 +406,7 @@ namespace PCOptimizer.Services
         /// com HDR ligado o monitor ignora brilho DDC/CI e gamma ramp, então este
         /// é o caminho que realmente funciona (o mesmo das Configurações do Windows).
         /// </summary>
-        public static bool SetSdrBrightness(uint adapterIdLow, int adapterIdHigh, uint targetId, int percent)
+        public static bool SetSdrBrightness(uint adapterIdLow, int adapterIdHigh, uint targetId, double percent)
         {
             try
             {
@@ -419,7 +419,7 @@ namespace PCOptimizer.Services
                         adapterId = new LUID { LowPart = adapterIdLow, HighPart = adapterIdHigh },
                         id        = targetId
                     },
-                    SDRWhiteLevel = (uint)(1000 + Math.Clamp(percent, 0, 100) * 50),
+                    SDRWhiteLevel = (uint)Math.Round(1000 + Math.Clamp(percent, 0, 100) * 50),
                     finalValue    = 1
                 };
                 return DisplayConfigSetDeviceInfo(ref pkt) == 0;
