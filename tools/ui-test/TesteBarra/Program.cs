@@ -88,11 +88,12 @@ static unsafe partial class Teste
     static int Main(string[] a)
     {
         string Arg(string n, string p = "") { int i = Array.IndexOf(a, "--" + n); return i >= 0 && i + 1 < a.Length ? a[i + 1] : p; }
-        string exe = Path.GetFullPath(Arg("exe")), rotulo = Arg("rotulo", "app");
+        string exe = Path.GetFullPath(Arg("exe", ".")), rotulo = Arg("rotulo", "app");
         bool umaTela = a.Contains("--umatela"), hdr = umaTela || a.Contains("--hdr");
         double limite = double.Parse(Arg("limite", "200"));
         SetProcessDpiAwarenessContext(new IntPtr(-4));
         timeBeginPeriod(1);
+        if (a.Contains("--configuracoes")) return Configuracoes(Arg("cdb"));
 
         if (hdr) LigarHdr();
         if (umaTela) PrepararUmaTela(a.Contains("--autofix"));

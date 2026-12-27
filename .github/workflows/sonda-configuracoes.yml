@@ -1,0 +1,81 @@
+name: Sonda das Configurações do Windows
+
+# Como o próprio Windows muda o brilho do HDR enquanto a barra dele é arrastada.
+on:
+  push:
+    branches: [ 'claude/**' ]
+    paths: [ 'tools/ui-test/TesteBarra/Configuracoes.cs', '.github/workflows/sonda-configuracoes.yml' ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  arquivos:
+    runs-on: ${{ matrix.maquina }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        maquina: [ windows-2025, windows-11-arm ]
+    steps:
+      - name: Quem usa a imagem ao vivo (dwmapi 171)
+        shell: python
+        run: |
+          import glob, os, platform, subprocess, sys
+          subprocess.check_call([sys.executable, '-m', 'pip', 'install', '-q', 'pefile'])
+          import pefile
+          raiz = os.environ['SystemRoot']; s32 = os.path.join(raiz, 'System32')
+          print('Windows', platform.version())
+          padroes = ['SettingsHandlers*.dll', 'SystemSettings*.dll', 'Windows.UI.Settings*.dll', '*display*.dll', 'disp*.dll',
+                     'dwm*.dll', 'dxgi*.dll', 'QuickActions*.dll', 'Windows.Internal.Graphics*.dll', 'Windows.Graphics*.dll', 'twinui*.dll']
+          arquivos = {f for p in padroes for f in glob.glob(os.path.join(s32, p))} | set(glob.glob(os.path.join(raiz, 'ImmersiveControlPanel', '*.*')))
+          for f in sorted(arquivos):
+              try: pe = pefile.PE(f, fast_load=True)
+              except Exception: continue
+              pe.parse_data_directories(directories=[1, 13])
+              for lista in ('DIRECTORY_ENTRY_IMPORT', 'DIRECTORY_ENTRY_DELAY_IMPORT'):
+                  for e in getattr(pe, lista, []):
+                      dll = e.dll.decode().lower()
+                      for i in e.imports:
+                          if dll == 'dwmapi.dll' and i.ordinal == 171: print('USA A IMAGEM AO VIVO (171):', os.path.basename(f), lista[-12:])
+                          if i.name == b'DisplayConfigSetDeviceInfo': print('grava ajustes de tela:', os.path.basename(f), dll)
+          print(len(arquivos), 'arquivos vistos')
+
+  arraste:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Compilar
+        run: dotnet build tools/ui-test/TesteBarra/TesteBarra.csproj -c Release -o teste
+      - name: Depurador
+        shell: powershell
+        run: |
+          $cdb = 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe'
+          foreach ($id in 2286561, 2272610) {
+            if (Test-Path $cdb) { break }
+            Invoke-WebRequest "https://go.microsoft.com/fwlink/?linkid=$id" -OutFile "$env:RUNNER_TEMP\sdk$id.exe" -UseBasicParsing
+            Start-Process "$env:RUNNER_TEMP\sdk$id.exe" '/features OptionId.WindowsDesktopDebuggers /quiet /norestart' -Wait
+          }
+          "cdb: $(Test-Path $cdb)"
+          "CDB=$cdb" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Monitor virtual com HDR
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: tools/ui-test/monitor-virtual.ps1
+      - name: Arrastar a barra das Configurações
+        shell: cmd
+        run: teste\TesteBarra.exe --configuracoes --cdb "%CDB%"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: telas-configuracoes
+          path: |
+            tela-*.png
+            cdb.txt
+          if-no-files-found: ignore
