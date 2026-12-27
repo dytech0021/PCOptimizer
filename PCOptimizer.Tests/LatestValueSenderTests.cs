@@ -28,14 +28,17 @@ public sealed class LatestValueSenderTests
         Assert.Equal(new[] { 100 }, _settled);
     }
 
-    [Fact]
-    public void DeixaFolgaParaATelaDesenharEntreUmEnvioEOutro()
+    [Theory]
+    [InlineData(1, 60)]
+    [InlineData(2, 45)]
+    public void DeixaFolgaParaATelaDesenharEntreUmEnvioEOutro(int rest, int maxBusyPercent)
     {
         var busy = new Stopwatch();
         var s = New(100, _ => { busy.Start(); Thread.Sleep(40); busy.Stop(); });
+        s.Rest = rest;
         var all = Stopwatch.StartNew();
         for (int i = 1; all.ElapsedMilliseconds < 900; i++) { s.Post(i); Thread.Sleep(5); }
-        Assert.InRange(busy.ElapsedMilliseconds, 40, all.ElapsedMilliseconds * 6 / 10);
+        Assert.InRange(busy.ElapsedMilliseconds, 40, all.ElapsedMilliseconds * maxBusyPercent / 100);
     }
 
     [Fact]

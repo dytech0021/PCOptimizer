@@ -143,9 +143,7 @@ namespace PCOptimizer.Services
         {
             public DISPLAYCONFIG_DEVICE_INFO_HEADER header;
             public uint SDRWhiteLevel;
-            // 1 = aplica e avisa os programas (pausa a tela); 0 = só guarda o valor,
-            // a imagem não muda — por isso anda junto com o DwmpSDRToHDRBoost.
-            public byte finalValue;
+            public byte finalValue; // 1 = aplica e avisa os programas; 0 = só guarda, a imagem não muda
         }
 
         // Win11 24H2: estado de cor avançado detalhado (HDR e WCG separados).
@@ -240,9 +238,9 @@ namespace PCOptimizer.Services
         private static extern int DisplayConfigGetDeviceInfo(
             ref DISPLAYCONFIG_TARGET_DEVICE_NAME requestPacket);
 
-        // Brilho SDR ao vivo: muda só a composição da tela, sem gravar nada. Sem
-        // nome público; é o que a barra das Configurações do Windows chama a cada
-        // passo (SettingsHandlers_PCDisplay.dll, conferido no 26100 e no 26200).
+        // Brilho SDR ao vivo: muda só a imagem, sem gravar nada. Não tem nome público;
+        // é o que a barra das Configurações do Windows chama a cada passo do arraste
+        // (SettingsHandlers_PCDisplay.dll, conferido no 26100 e no 26200).
         [DllImport("dwmapi.dll", EntryPoint = "#171")]
         private static extern int DwmpSDRToHDRBoost(IntPtr monitor, double boost);
 
@@ -419,41 +417,6 @@ namespace PCOptimizer.Services
         /// arraste use <see cref="DragSdrBrightness"/> e feche com esta ao soltar.
         /// </summary>
         public static bool SetSdrBrightness(uint adapterIdLow, int adapterIdHigh, uint targetId, double percent)
-            => WriteSdrLevel(adapterIdLow, adapterIdHigh, targetId, percent, final: true);
-
-        /// <summary>
-        /// Um passo do arraste, do mesmo jeito que a barra das Configurações do
-        /// Windows: a imagem muda na hora e o valor já fica gravado, sem pausar a
-        /// tela. false = este Windows não tem o caminho ao vivo.
-        /// </summary>
-        /// <param name="monitor">HMONITOR da tela.</param>
-        public static bool DragSdrBrightness(IntPtr monitor, uint adapterIdLow, int adapterIdHigh,
-                                             uint targetId, double percent)
-        {
-            if (monitor == IntPtr.Zero) return false;
-            try
-            {
-                if (Comparativo == "nada") return true;
-                if (DwmpSDRToHDRBoost(monitor, SdrLevel(percent) / 1000.0) != 0) return false;
-                if (Comparativo == "vivo") return true;
-                if (Comparativo == "vivo250")
-                {
-                    if (Environment.TickCount64 - _guardado < 250) return true;
-                    _guardado = Environment.TickCount64;
-                }
-                return WriteSdrLevel(adapterIdLow, adapterIdHigh, targetId, percent, final: false);
-            }
-            catch (Exception ex) when (ex is EntryPointNotFoundException or DllNotFoundException) { return false; }
-        }
-
-        private static readonly string? Comparativo = Environment.GetEnvironmentVariable("PCO_COMPARATIVO");
-        private static long _guardado;
-
-        private static uint SdrLevel(double percent) =>
-            (uint)Math.Round(1000 + Math.Clamp(percent, 0, 100) * 50);
-
-        private static bool WriteSdrLevel(uint adapterIdLow, int adapterIdHigh, uint targetId,
-                                          double percent, bool final)
         {
             try
             {
@@ -467,12 +430,27 @@ namespace PCOptimizer.Services
                         id        = targetId
                     },
                     SDRWhiteLevel = SdrLevel(percent),
-                    finalValue    = final ? (byte)1 : (byte)0
+                    finalValue    = 1
                 };
                 return DisplayConfigSetDeviceInfo(ref pkt) == 0;
             }
             catch (Exception ex) { Logger.Error(ex, "SetSdrBrightness"); return false; }
         }
+
+        /// <summary>
+        /// Um passo do arraste: muda só a imagem, na hora, sem gravar nada nem pausar
+        /// a tela. false = este Windows não tem o caminho ao vivo.
+        /// </summary>
+        /// <param name="monitor">HMONITOR da tela.</param>
+        public static bool DragSdrBrightness(IntPtr monitor, double percent)
+        {
+            if (monitor == IntPtr.Zero) return false;
+            try { return DwmpSDRToHDRBoost(monitor, SdrLevel(percent) / 1000.0) == 0; }
+            catch (Exception ex) when (ex is EntryPointNotFoundException or DllNotFoundException) { return false; }
+        }
+
+        private static uint SdrLevel(double percent) =>
+            (uint)Math.Round(1000 + Math.Clamp(percent, 0, 100) * 50);
 
         /// <summary>
         /// Liga/desliga o ACM — "Gerenciar cores automaticamente para apps"

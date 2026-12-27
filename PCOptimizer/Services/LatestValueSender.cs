@@ -10,9 +10,9 @@ namespace PCOptimizer.Services
     /// de UI. Só o valor MAIS RECENTE interessa: o que mudou durante um envio é
     /// pulado, então o monitor nunca fica mais que um envio atrás.
     ///
-    /// Depois de cada envio há uma folga pelo menos do tamanho dele. Enquanto um
-    /// comando está em andamento a placa de vídeo pode segurar o desenho da tela;
-    /// com envios colados, o botão da barra fica parado debaixo do mouse.
+    /// Depois de cada envio há uma folga, proporcional ao tempo que ele levou. Enquanto
+    /// um comando está em andamento o desenho da tela pode ficar preso; com envios
+    /// colados, o botão da barra para debaixo do mouse.
     ///
     /// Quando a barra para, <paramref name="settle"/> recebe o valor final uma vez.
     /// </summary>
@@ -28,7 +28,7 @@ namespace PCOptimizer.Services
         /// <summary>Tempo mínimo entre o começo de um envio e o do próximo.</summary>
         public int MinIntervalMs { get; set; }
 
-        /// <summary>Folga depois de cada envio, em múltiplos do tempo que ele levou.</summary>
+        /// <summary>A folga depois de cada envio, em múltiplos do tempo que ele levou.</summary>
         public int Rest { get; set; } = 1;
 
         /// <summary>A barra está na mão: o valor final espera ela ser solta.</summary>

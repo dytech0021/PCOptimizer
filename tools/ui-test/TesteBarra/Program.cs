@@ -1,7 +1,7 @@
 // Abre o programa de verdade, arrasta as barras de brilho com o mouse e compara a
 // posição do ponteiro com a do botão da barra NOS PIXELS DA TELA — não com o que
 // o programa diz. Só roda na máquina de teste.
-//   TesteBarra --exe app\PCOptimizer.exe --rotulo v1.2.3 --cenario X [--limite 200]
+//   TesteBarra --exe app\PCOptimizer.exe --rotulo v1.2.3 --cenario X [--limite 90] [--tela 1920x1080]
 //     comum | ddc | hdr           arrasta as barras de brilho
 //     umatela | umatela-autofix   o HDR sobrevive ao "Só esta" e ao Win+P? (UmaTela.cs)
 //     botoes                      e aos botões de HDR e de acesso remoto?
@@ -94,14 +94,13 @@ static unsafe partial class Teste
         string cenario = Arg("cenario", "?");
         bool botoes = cenario == "botoes", autofix = botoes || cenario == "umatela-autofix";
         bool umaTela = botoes || autofix || cenario == "umatela", hdr = umaTela || cenario == "hdr";
-        double limite = double.Parse(Arg("limite", "200"));
+        double limite = double.Parse(Arg("limite", "90"));
         SetProcessDpiAwarenessContext(new IntPtr(-4));
         timeBeginPeriod(1);
-        if (a.Contains("--configuracoes")) return Configuracoes(Arg("cdb"));
         if (!hdr && cenario is not ("comum" or "ddc")) throw new ArgumentException("cenario desconhecido: " + cenario);
         Diz($"cenario {cenario}, programa {rotulo}");
 
-        if (hdr) LigarHdr();
+        if (hdr) LigarHdr(Arg("tela", "1920x1080").Split('x'));
         if (umaTela) PrepararUmaTela(autofix);
         var p = Process.Start(new ProcessStartInfo(exe) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(exe)! })!;
         try
@@ -134,16 +133,13 @@ static unsafe partial class Teste
         return 1;
     }
 
-    static void LigarHdr()
+    static void LigarHdr(string[] tamanho)
     {
         foreach (var s in Screen.AllScreens.Skip(1))    // o monitor virtual nasce em 800x600
         {
             var dm = new DEVMODE { Size = (ushort)Marshal.SizeOf<DEVMODE>(), Device = "", Form = "" };
             if (!EnumDisplaySettingsW(s.DeviceName, -1, ref dm)) continue;
-            // Sem placa de vídeo, quem desenha a tela HDR é o processador: numa tela
-            // menor o custo do desenho some e sobra o do programa.
-            var modo = (Environment.GetEnvironmentVariable("HDR_MODO") is { Length: > 0 } hm ? hm : "1920x1080").Split('x');
-            dm.W = uint.Parse(modo[0]); dm.H = uint.Parse(modo[1]); dm.Fields = 0x80000 | 0x100000;
+            dm.W = uint.Parse(tamanho[0]); dm.H = uint.Parse(tamanho[1]); dm.Fields = 0x80000 | 0x100000;
             Console.WriteLine($"{s.DeviceName} {dm.W}x{dm.H}: {ChangeDisplaySettingsExW(s.DeviceName, ref dm, IntPtr.Zero, 1, IntPtr.Zero)}");
         }
         Thread.Sleep(3000);

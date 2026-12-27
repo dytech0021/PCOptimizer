@@ -2,44 +2,46 @@ name: Teste da barra de brilho
 
 # Abre o programa de verdade num Windows de verdade e arrasta as barras com o
 # mouse, conferindo pelos PIXELS se o botão acompanha o ponteiro:
-#   comum  — brilho por software (a máquina de teste não tem DDC/CI)
-#   hdr    — monitor virtual com HDR ligado, pela chamada real do Windows
-#   ddc    — monitor simulado que demora a obedecer (dxva2.dll falsa)
+#   comum   — brilho por software (a máquina de teste não tem DDC/CI)
+#   ddc     — monitor simulado que demora a obedecer (dxva2.dll falsa)
+#   hdr     — monitor virtual com HDR ligado, pela chamada real do Windows. Sem placa
+#             de vídeo, quem desenha a tela HDR é o processador: a pequena mostra o
+#             custo do programa; a grande é o pior caso, com limite mais folgado
 #   umatela — o HDR continua ligado ao ficar com uma tela só e ao voltar
 #             (-autofix: com "Corrigir sozinho ao reconectar" ligado)
-#   botoes — idem ao usar os botões de HDR, do acesso remoto e do ajuste fino
+#   botoes  — idem ao usar os botões de HDR, do acesso remoto e do ajuste fino
 on:
   push:
     branches: [ 'claude/**' ]
-    paths: [ 'PCOptimizer/**', 'tools/ui-test/TesteBarra/**', '!tools/ui-test/TesteBarra/Configuracoes.cs', 'tools/ui-test/*.*', '.github/workflows/teste-brilho.yml' ]
+    paths: [ 'PCOptimizer/**', 'tools/ui-test/**', '.github/workflows/teste-brilho.yml' ]
   workflow_dispatch:
+    inputs:
+      versao:
+        description: 'atual = este código; ou a tag de um programa publicado (v1.2.3)'
+        default: atual
 
 permissions:
   contents: read
 
 jobs:
   brilho:
-    name: ${{ matrix.versao }} / ${{ matrix.cenario }} ${{ matrix.modo }} ${{ matrix.tela }} folga${{ matrix.folga }} ${{ matrix.vez }}
+    name: ${{ matrix.cenario }} ${{ matrix.tela }}
     runs-on: windows-2025
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { versao: v1.104.1, cenario: hdr, tela: 800x600 }
-          - { versao: atual, cenario: hdr, modo: hoje, tela: 800x600 }
-          - { versao: atual, cenario: hdr, modo: hoje, tela: 800x600, vez: 2 }
-          - { versao: atual, cenario: hdr, modo: vivo, tela: 800x600 }
-          - { versao: atual, cenario: hdr, modo: vivo, tela: 800x600, vez: 2 }
-          - { versao: atual, cenario: hdr, modo: vivo, folga: 2 }
-          - { versao: atual, cenario: hdr, modo: vivo, folga: 2, vez: 2 }
-          - { versao: atual, cenario: hdr, modo: vivo, folga: 3 }
-          - { versao: atual, cenario: hdr, modo: vivo, folga: 3, vez: 2 }
+          - { cenario: comum }
+          - { cenario: ddc }
+          - { cenario: hdr, tela: 800x600 }
+          - { cenario: hdr, tela: 1920x1080, limite: 130 }
+          - { cenario: umatela }
+          - { cenario: umatela-autofix }
+          - { cenario: botoes }
     env:
-      PCO_COMPARATIVO: ${{ matrix.modo }}
-      PCO_FOLGA: ${{ matrix.folga }}
-      HDR_MODO: ${{ matrix.tela }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      VERSAO: ${{ inputs.versao || 'atual' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -48,11 +50,11 @@ jobs:
       - name: Compilar o teste
         run: dotnet build tools/ui-test/TesteBarra/TesteBarra.csproj -c Release -o teste
       - name: Compilar o programa
-        if: matrix.versao == 'atual'
+        if: env.VERSAO == 'atual'
         run: dotnet publish PCOptimizer/PCOptimizer.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o app
       - name: Baixar o programa publicado
-        if: matrix.versao != 'atual'
-        run: gh release download ${{ matrix.versao }} -p PCOptimizer.exe -D app
+        if: env.VERSAO != 'atual'
+        run: gh release download $env:VERSAO -p PCOptimizer.exe -D app
       - name: Sem internet para o programa
         shell: powershell
         run: New-NetFirewallRule -DisplayName teste -Direction Outbound -Program "$PWD\app\PCOptimizer.exe" -Action Block | Out-Null
@@ -70,10 +72,10 @@ jobs:
       - name: Testar
         shell: pwsh
         run: |
-          & teste/TesteBarra.exe --exe app/PCOptimizer.exe --rotulo '${{ matrix.versao }}' --cenario '${{ matrix.cenario }}' --limite 90
+          & teste/TesteBarra.exe --exe app/PCOptimizer.exe --rotulo $env:VERSAO --cenario '${{ matrix.cenario }}' --tela '${{ matrix.tela || '1920x1080' }}' --limite ${{ matrix.limite || 90 }}
           exit $LASTEXITCODE
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: tela-${{ strategy.job-index }}
+          name: tela-${{ matrix.cenario }}-${{ matrix.tela }}
           path: tela-*.png
