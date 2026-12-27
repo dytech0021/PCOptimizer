@@ -3,6 +3,7 @@
 // o programa diz. Só roda na máquina de teste.
 //   TesteBarra --exe app\PCOptimizer.exe --rotulo v1.2.3 [--hdr] [--limite 200]
 //   TesteBarra --exe ... --umatela [--autofix]     o HDR sobrevive ao "Só esta"? (UmaTela.cs)
+//   TesteBarra --exe ... --botoes                  e aos botões de HDR e de acesso remoto?
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -89,14 +90,15 @@ static unsafe partial class Teste
     {
         string Arg(string n, string p = "") { int i = Array.IndexOf(a, "--" + n); return i >= 0 && i + 1 < a.Length ? a[i + 1] : p; }
         string exe = Path.GetFullPath(Arg("exe", ".")), rotulo = Arg("rotulo", "app");
-        bool umaTela = a.Contains("--umatela"), hdr = umaTela || a.Contains("--hdr");
+        bool botoes = a.Contains("--botoes"), autofix = botoes || a.Contains("--autofix");
+        bool umaTela = botoes || a.Contains("--umatela"), hdr = umaTela || a.Contains("--hdr");
         double limite = double.Parse(Arg("limite", "200"));
         SetProcessDpiAwarenessContext(new IntPtr(-4));
         timeBeginPeriod(1);
         if (a.Contains("--configuracoes")) return Configuracoes(Arg("cdb"));
 
         if (hdr) LigarHdr();
-        if (umaTela) PrepararUmaTela(a.Contains("--autofix"));
+        if (umaTela) PrepararUmaTela(autofix);
         var p = Process.Start(new ProcessStartInfo(exe) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(exe)! })!;
         try
         {
@@ -112,7 +114,8 @@ static unsafe partial class Teste
             SetWindowPos(new IntPtr(janela.Current.NativeWindowHandle), IntPtr.Zero, destino.X, destino.Y, 0, 0, 0x1 | 0x4 | 0x10);
             Thread.Sleep(2500);
 
-            if (umaTela) TestarUmaTela(janela, p);
+            if (botoes) TestarBotoes(janela, p);
+            else if (umaTela) TestarUmaTela(janela, p, autofix);
             else foreach (var b in Barras(janela)) Testar(b, limite);
             Foto(rotulo + (hdr ? "-hdr" : ""));
         }
@@ -121,7 +124,7 @@ static unsafe partial class Teste
 
         MostrarLog();
         string titulo = $"{rotulo}{(hdr ? " HDR" : "")}{(Environment.GetEnvironmentVariable("DDC_MS") is { Length: > 0 } d ? $" DDC {d} ms" : "")}";
-        if (umaTela) titulo += a.Contains("--autofix") ? " uma tela + corrigir sozinho" : " uma tela";
+        if (umaTela) titulo += botoes ? " botoes + corrigir sozinho" : autofix ? " uma tela + corrigir sozinho" : " uma tela";
         Console.WriteLine($"::notice title={titulo}::{string.Join("%0A", _resumo)}");
         if (_falhas.Count == 0) { Console.WriteLine("PASSOU"); return 0; }
         Console.WriteLine($"::error title={titulo}::{string.Join("%0A", _falhas)}");
@@ -332,7 +335,7 @@ static unsafe partial class Teste
         string pasta = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PCOptimizer", "logs");
         if (!Directory.Exists(pasta)) return;
         foreach (string f in Directory.GetFiles(pasta))
-            foreach (string l in File.ReadLines(f).Where(l => l.Contains("Brilho") || l.Contains("Monitores:") || l.Contains("ERRO") || l.Contains("ERROR") || l.Contains("WARN")).TakeLast(30))
+            foreach (string l in File.ReadLines(f).Where(l => l.Contains("Brilho") || l.Contains("Monitores:") || l.Contains("HDR") || l.Contains("AutoFix") || l.Contains("Vigia") || l.Contains("Desenho") || l.Contains("ERRO") || l.Contains("ERROR") || l.Contains("WARN")).TakeLast(30))
                 Console.WriteLine("log: " + l);
     }
 }

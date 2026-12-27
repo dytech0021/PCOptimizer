@@ -14,7 +14,7 @@ namespace PCOptimizer.Views
     // Parte da janela de brilho: Modo Acesso Remoto.
     public partial class BrightnessWindow
     {
-        // ── Modo Acesso Remoto: 1 tela + 1080p + sem HDR, num botão só ───────
+        // ── Modo Acesso Remoto: 1 tela + 1080p, num botão só ─────────────────
 
         private void UpdateRemoteModeButton()
         {
@@ -34,7 +34,7 @@ namespace PCOptimizer.Views
                         || (cur != null && (cur.Value.W != 1920 || cur.Value.H != 1080));
             RemoteRow.Visibility = hasWork ? Visibility.Visible : Visibility.Collapsed;
             if (hasWork)
-                BtnRemoteMode.Content = "🖥 Modo Acesso Remoto (1 tela · 1080p · sem HDR)";
+                BtnRemoteMode.Content = "🖥 Modo Acesso Remoto (1 tela · 1080p)";
         }
 
         private void BtnRemoteTune_Click(object sender, RoutedEventArgs e)
@@ -53,12 +53,12 @@ namespace PCOptimizer.Views
                 {
                     var c = MessageBox.Show(
                         "Ativar o Modo Acesso Remoto?\n\n" +
-                        "Em todos os casos: fica só a tela principal, resolução " +
-                        "1920×1080 (16:9) e as cores automáticas do Windows são " +
-                        "desligadas (é o que deixa a imagem remota saturada).\n\n" +
-                        "SIM = também desliga o HDR (religa na saída)\n" +
-                        "NÃO = mantém o HDR ligado — escolha esta se a imagem no " +
-                        "AnyDesk ficar saturada ou escura com o HDR desligado\n" +
+                        "Fica só a tela principal, em 1920×1080 (16:9), e as cores " +
+                        "automáticas do Windows são desligadas (é o que deixa a " +
+                        "imagem remota saturada).\n\n" +
+                        "SIM = o HDR continua como está\n" +
+                        "NÃO = desliga também o HDR (religa na saída) — escolha esta " +
+                        "se a imagem no AnyDesk ficar saturada ou escura\n" +
                         "CANCELAR = não fazer nada\n\n" +
                         "Tudo é revertido por este mesmo botão. Emergência: Win+P.",
                         "PC Optimizer", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
@@ -66,7 +66,7 @@ namespace PCOptimizer.Views
 
                     TxtStatus.Text = "Ativando modo acesso remoto...";
                     TxtStatus.Text = await RemoteAccessService.EnterAsync(
-                        keepHdr: c == MessageBoxResult.No);
+                        keepHdr: c == MessageBoxResult.Yes);
                 }
                 else
                 {

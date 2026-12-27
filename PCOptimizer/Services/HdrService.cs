@@ -34,6 +34,8 @@ namespace PCOptimizer.Services
         // Casa EXATAMENTE com o que EnumDisplayDevices devolve no lado do DDC —
         // correlação sem depender de posição na área de trabalho.
         public string DevicePath { get; set; } = "";
+        /// <summary>Identidade da tela: continua a mesma quando as outras entram ou saem.</summary>
+        public string Id => DevicePath.Length > 0 ? DevicePath : $"{AdapterIdHigh}:{AdapterIdLow}:{TargetId}";
     }
 
     public static class HdrService
@@ -141,7 +143,9 @@ namespace PCOptimizer.Services
         {
             public DISPLAYCONFIG_DEVICE_INFO_HEADER header;
             public uint SDRWhiteLevel;
-            public byte finalValue; // 1 = aplica de fato (0 = prévia durante arraste)
+            // 1 = aplica e avisa os programas (pausa a tela); 0 = só guarda o valor,
+            // a imagem não muda — por isso anda junto com o DwmpSDRToHDRBoost.
+            public byte finalValue;
         }
 
         // Win11 24H2: estado de cor avançado detalhado (HDR e WCG separados).
@@ -235,6 +239,12 @@ namespace PCOptimizer.Services
         [DllImport("user32.dll")]
         private static extern int DisplayConfigGetDeviceInfo(
             ref DISPLAYCONFIG_TARGET_DEVICE_NAME requestPacket);
+
+        // Brilho SDR ao vivo: muda só a composição da tela, sem gravar nada. Sem
+        // nome público; é o que a barra das Configurações do Windows chama a cada
+        // passo (SettingsHandlers_PCDisplay.dll, conferido no 26100 e no 26200).
+        [DllImport("dwmapi.dll", EntryPoint = "#171")]
+        private static extern int DwmpSDRToHDRBoost(IntPtr monitor, double boost);
 
         private const uint QDC_ONLY_ACTIVE_PATHS = 2;
         private const int  GET_ADVANCED_COLOR_INFO  = 9;
@@ -405,8 +415,35 @@ namespace PCOptimizer.Services
         /// Define o "brilho do conteúdo SDR" (0–100) de um monitor com HDR ativo —
         /// com HDR ligado o monitor ignora brilho DDC/CI e gamma ramp, então este
         /// é o caminho que realmente funciona (o mesmo das Configurações do Windows).
+        /// Cada chamada PAUSA o desenho da tela inteira por um instante: durante um
+        /// arraste use <see cref="DragSdrBrightness"/> e feche com esta ao soltar.
         /// </summary>
         public static bool SetSdrBrightness(uint adapterIdLow, int adapterIdHigh, uint targetId, double percent)
+            => WriteSdrLevel(adapterIdLow, adapterIdHigh, targetId, percent, final: true);
+
+        /// <summary>
+        /// Um passo do arraste, do mesmo jeito que a barra das Configurações do
+        /// Windows: a imagem muda na hora e o valor já fica gravado, sem pausar a
+        /// tela. false = este Windows não tem o caminho ao vivo.
+        /// </summary>
+        /// <param name="monitor">HMONITOR da tela.</param>
+        public static bool DragSdrBrightness(IntPtr monitor, uint adapterIdLow, int adapterIdHigh,
+                                             uint targetId, double percent)
+        {
+            if (monitor == IntPtr.Zero) return false;
+            try
+            {
+                return DwmpSDRToHDRBoost(monitor, SdrLevel(percent) / 1000.0) == 0
+                    && WriteSdrLevel(adapterIdLow, adapterIdHigh, targetId, percent, final: false);
+            }
+            catch (Exception ex) when (ex is EntryPointNotFoundException or DllNotFoundException) { return false; }
+        }
+
+        private static uint SdrLevel(double percent) =>
+            (uint)Math.Round(1000 + Math.Clamp(percent, 0, 100) * 50);
+
+        private static bool WriteSdrLevel(uint adapterIdLow, int adapterIdHigh, uint targetId,
+                                          double percent, bool final)
         {
             try
             {
@@ -419,8 +456,8 @@ namespace PCOptimizer.Services
                         adapterId = new LUID { LowPart = adapterIdLow, HighPart = adapterIdHigh },
                         id        = targetId
                     },
-                    SDRWhiteLevel = (uint)Math.Round(1000 + Math.Clamp(percent, 0, 100) * 50),
-                    finalValue    = 1
+                    SDRWhiteLevel = SdrLevel(percent),
+                    finalValue    = final ? (byte)1 : (byte)0
                 };
                 return DisplayConfigSetDeviceInfo(ref pkt) == 0;
             }
@@ -601,43 +638,6 @@ namespace PCOptimizer.Services
                 Logger.Info("HDR: enviado Win+Alt+B");
             }
             catch (Exception ex) { Logger.Error(ex, "PressHdrHotkey"); }
-        }
-
-        /// <summary>
-        /// Anota quais telas estão com HDR ligado. Trocar de resolução faz o
-        /// Windows reaplicar a configuração daquele modo, o que pode derrubar o
-        /// HDR — guardar antes permite devolvê-lo depois.
-        /// </summary>
-        public static List<HdrTargetKey> SnapshotHdrOnTargets()
-        {
-            var list = new List<HdrTargetKey>();
-            try
-            {
-                foreach (var h in GetAllHdrInfo())
-                    if (h.IsEnabled)
-                        list.Add(new HdrTargetKey(h.AdapterIdLow, h.AdapterIdHigh, h.TargetId));
-            }
-            catch { }
-            return list;
-        }
-
-        /// <summary>Religa o HDR nas telas anotadas. Devolve quantas voltaram.</summary>
-        public static int RestoreHdrOnTargets(IReadOnlyCollection<HdrTargetKey> targets)
-        {
-            if (targets == null || targets.Count == 0) return 0;
-            int n = 0;
-            try
-            {
-                var wanted = new HashSet<HdrTargetKey>(targets);
-                foreach (var h in GetAllHdrInfo())
-                    if (h.IsSupported && !h.IsEnabled && wanted.Contains(
-                            new HdrTargetKey(h.AdapterIdLow, h.AdapterIdHigh, h.TargetId)))
-                        if (SetHdrEnabledVerifiedAsync(
-                                h.AdapterIdLow, h.AdapterIdHigh, h.TargetId, true)
-                                .GetAwaiter().GetResult()) n++;
-            }
-            catch (Exception ex) { Logger.Error(ex, "RestoreHdrOnTargets"); }
-            return n;
         }
 
         /// <summary>true se ALGUMA tela está com HDR ligado.</summary>

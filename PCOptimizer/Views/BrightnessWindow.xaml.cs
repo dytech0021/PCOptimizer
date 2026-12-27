@@ -33,6 +33,8 @@ namespace PCOptimizer.Views
             public TextBlock? TxtContrast { get; init; }
             /// <summary>O Windows recusou o "brilho do conteúdo SDR": usa o caminho comum.</summary>
             public volatile bool SdrUnavailable;
+            /// <summary>Este Windows não muda o brilho do HDR ao vivo: só gravando, com pausa.</summary>
+            public volatile bool NoLiveHdr;
             public string HardwareId { get; init; } = "";
             public bool SupportsHdr { get; init; }
             public bool HdrEnabled { get; set; }

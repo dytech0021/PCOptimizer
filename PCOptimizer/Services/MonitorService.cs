@@ -343,6 +343,23 @@ namespace PCOptimizer.Services
             }
         }
 
+        /// <summary>
+        /// HMONITOR atual de uma saída de vídeo (\\.\DISPLAYn); zero se ela não está
+        /// ativa. Muda a cada troca de telas: busque na hora de usar.
+        /// </summary>
+        internal static IntPtr HandleOf(string gdiDevice)
+        {
+            IntPtr found = IntPtr.Zero;
+            EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (hMonitor, _, _, _) =>
+            {
+                var mi = new MONITORINFOEX { cbSize = (uint)Marshal.SizeOf<MONITORINFOEX>() };
+                if (!GetMonitorInfo(hMonitor, ref mi) || mi.szDevice != gdiDevice) return true;
+                found = hMonitor;
+                return false;
+            }, IntPtr.Zero);
+            return found;
+        }
+
         // ── DDC monitor enumeration ───────────────────────────────────────────
 
         public static List<MonitorInfo> GetMonitors()

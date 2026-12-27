@@ -40,6 +40,8 @@ namespace PCOptimizer.Views
                 // HDR), ao DESLIGAR vai depois do Windows.
                 var osd = MonitorHdrDdcService.Get(mc.HardwareId);
                 bool? osdOk = null;
+                HdrKeeper.Release();                       // a escolha agora é esta
+                RemoteAccessService.SuppressAutoFixFor(20);
                 try
                 {
                     if (osd.Count > 0 && newState)
@@ -64,7 +66,11 @@ namespace PCOptimizer.Views
                         if (!newState) osdOk = r;
                     }
                 }
-                finally { btn.IsEnabled = true; }
+                finally
+                {
+                    btn.IsEnabled = true;
+                    _ = Task.Run(RemoteAccessService.HdrChosen);
+                }
                 if (ok)
                 {
                     mc.HdrEnabled = newState;

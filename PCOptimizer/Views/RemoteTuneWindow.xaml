@@ -111,12 +111,12 @@
                             <TextBlock Text="Corrigir sozinho ao reconectar" FontSize="12"
                                        FontWeight="SemiBold" Foreground="{DynamicResource AccentBoxTitle}"/>
                             <TextBlock FontSize="10" TextWrapping="Wrap" Foreground="{DynamicResource AccentBoxFg}"
-                                       Text="Faz a correção acima automaticamente quando o vídeo muda — que é o que acontece ao conectar o acesso remoto. Reage ao evento (não fica verificando), então não pisca em laço."/>
+                                       Text="Se o HDR ou as cores automáticas ligarem sozinhos quando o vídeo muda — é o que acontece ao conectar o acesso remoto —, faz a correção acima."/>
                         </StackPanel>
                     </CheckBox>
                     <TextBlock FontSize="9" TextWrapping="Wrap" Margin="22,4,0,0"
                                Foreground="{DynamicResource AccentBoxFg}" Opacity="0.8"
-                               Text="Deixe desmarcado quando estiver usando o PC presencialmente, senão o HDR será desligado ao trocar de resolução."/>
+                               Text="Tela que você já usa em HDR continua em HDR, inclusive ao ficar com uma tela só. Para desligar o HDR dela, use o botão acima."/>
                 </StackPanel>
             </Border>
 

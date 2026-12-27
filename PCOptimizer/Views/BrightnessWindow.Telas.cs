@@ -150,8 +150,7 @@ namespace PCOptimizer.Views
         }
 
         /// <summary>
-        /// Mexe nas telas com a lista travada, preservando o HDR das que ficam e
-        /// calando a correção automática de cor.
+        /// Mexe nas telas com a lista travada, preservando o HDR das que ficam.
         /// </summary>
         private async Task ChangeDisplaysAsync(string progress, Func<(bool Ok, string Message)> change)
         {
@@ -159,13 +158,9 @@ namespace PCOptimizer.Views
             try
             {
                 TxtStatus.Text = progress;
-                var hdrWasOn = HdrService.SnapshotHdrOnTargets();
-                RemoteAccessService.SuppressAutoFixFor(20);
-
+                var hdr = HdrKeeper.Start();
                 var r = await Task.Run(change);
-
-                await Task.Delay(1500);      // o vídeo precisa assentar
-                await Task.Run(() => HdrService.RestoreHdrOnTargets(hdrWasOn));
+                await hdr.RestoreAsync(() => _ = ReloadMonitorsAsync());
                 BringBackToScreen();
                 await ReloadMonitorsAsync();
                 BuildDisplayToggles();

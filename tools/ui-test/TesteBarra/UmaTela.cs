@@ -78,7 +78,88 @@ static unsafe partial class Teste
         mouse_event(2, 0, 0, 0, UIntPtr.Zero); Thread.Sleep(40); mouse_event(4, 0, 0, 0, UIntPtr.Zero);
     }
 
-    static void TestarUmaTela(AutomationElement janela, Process p)
+    static void HdrPorFora(bool ligar)
+    {
+        var h = HdrService.GetAllHdrInfo().FirstOrDefault(i => i.IsSupported);
+        if (h != null) HdrService.SetHdrEnabledEx(h.AdapterIdLow, h.AdapterIdHigh, h.TargetId, ligar, out _);
+    }
+
+    static AutomationElement? PorId(AutomationElement onde, string id) =>
+        onde.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, id));
+
+    static AutomationElement? JanelaDoPrograma(Process p, string nome) => AutomationElement.RootElement.FindFirst(TreeScope.Descendants,
+        new AndCondition(new PropertyCondition(AutomationElement.ProcessIdProperty, p.Id), new PropertyCondition(AutomationElement.NameProperty, nome)));
+
+    static bool Ate(Func<bool> pronto, int segundos)
+    {
+        for (double t0 = Agora; Agora - t0 < segundos * 1000; Thread.Sleep(100)) if (pronto()) return true;
+        return false;
+    }
+
+    /// <summary>Com "Corrigir sozinho" ligado: cada botão que mexe nas telas ou no HDR.</summary>
+    static void TestarBotoes(AutomationElement janela, Process p)
+    {
+        Diz("inicio: " + Estado());
+        void Passo(string nome, bool certo) { Diz($"   {(certo ? "ok " : "NAO")} {nome} — {Estado()}"); if (!certo) _falhas.Add(nome); }
+        void ClicarHdr(string de)
+        {
+            AutomationElement? b = null;
+            Ate(() => (b = Botao(janela, de)) != null && b.Current.IsEnabled, 12);
+            if (b == null) { _falhas.Add($"nao achei o botao '{de}'"); return; }
+            Clicar(b);
+        }
+
+        // 1. Botão de HDR: desligar e ligar de novo.
+        ClicarHdr("HDR: Ligado");
+        Passo("botao de HDR desliga", Ate(() => !HdrVivo(), 10));
+        Thread.Sleep(2500);
+        ClicarHdr("HDR: Desligado");
+        Passo("botao de HDR liga", Ate(HdrVivo, 10));
+        Vigiar("depois de ligar no botao", 9);
+
+        // 2. Modo Acesso Remoto, respondendo "Sim".
+        Clicar(PorId(janela, "BtnRemoteMode") ?? throw new InvalidOperationException("sem o botao do modo remoto"));
+        AutomationElement? pergunta = null;
+        Ate(() => (pergunta = JanelaDoPrograma(p, "PC Optimizer")) != null && Botao(pergunta, "Yes") != null, 8);
+        if (pergunta == null || Botao(pergunta, "Yes") is not { } sim) { _falhas.Add("o modo remoto nao perguntou"); Foto("botoes-sem-pergunta"); return; }
+        Clicar(sim);
+        Passo("modo remoto fica com uma tela", Ate(() => Screen.AllScreens.Length == 1, 10));
+        Vigiar("modo remoto", 20);
+        Clicar(PorId(janela, "BtnRemoteMode")!);
+        Passo("sair do modo remoto traz as telas", Ate(() => Screen.AllScreens.Length > 1, 15));
+        Vigiar("fora do modo remoto", 14);
+
+        // 3. Calibrar → "Somente a tela principal", ida e volta.
+        Ate(() => PorId(janela, "BtnRemoteTune") is { } b && b.Current.IsEnabled, 8);
+        Clicar(PorId(janela, "BtnRemoteTune")!);
+        AutomationElement? ajustes = null;
+        Ate(() => (ajustes = JanelaDoPrograma(p, "Acesso Remoto — ajustes finos")) != null, 8);
+        if (ajustes == null) { _falhas.Add("os ajustes finos nao abriram"); return; }
+        Thread.Sleep(1500);
+        ClicarComMouse(PorId(ajustes, "ChkSingle")!);
+        Passo("ajuste fino fica com uma tela", Ate(() => Screen.AllScreens.Length == 1, 10));
+        Vigiar("ajuste fino, uma tela", 9);
+        Ate(() => PorId(ajustes, "ChkSingle") is { } c && c.Current.IsEnabled, 8);
+        ClicarComMouse(PorId(ajustes, "ChkSingle")!);
+        Passo("ajuste fino traz as telas", Ate(() => Screen.AllScreens.Length > 1, 10));
+        Vigiar("ajuste fino, todas as telas", 9);
+        Clicar(Botao(ajustes, "Fechar")!);
+        Thread.Sleep(1500);
+
+        // 4. O que a opção existe para fazer: HDR desligado que liga SOZINHO ao
+        //    reconectar o acesso remoto tem de continuar sendo corrigido.
+        ClicarHdr("HDR: Ligado");
+        Passo("HDR desligado para o acesso remoto", Ate(() => !HdrVivo(), 10));
+        Thread.Sleep(24000);
+        HdrPorFora(true);
+        Posicionar(Screen.PrimaryScreen!.DeviceName, 0, 0, 0);
+        ChangeDisplaySettingsExW(null, IntPtr.Zero, IntPtr.Zero, 0, IntPtr.Zero);
+        Passo("simulacao: o HDR ligou sozinho", Ate(HdrVivo, 5));
+        Passo("a correcao automatica desligou o que ligou sozinho", Ate(() => !HdrVivo(), 12));
+        Foto("botoes-fim");
+    }
+
+    static void TestarUmaTela(AutomationElement janela, Process p, bool autofix)
     {
         Diz("inicio: " + Estado());
         ClicarComMouse(janela.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.NameProperty, "Modos de exibição")));
@@ -111,6 +192,13 @@ static unsafe partial class Teste
             Thread.Sleep(100);
         }
         Diz($"   perguntou se mantem: {manteve} ({(Agora - t0) / 1000:N1} s depois do clique)");
+        if (!autofix)
+        {
+            // Placa de vídeo que derruba o HDR segundos depois da troca de telas.
+            Thread.Sleep(1200);
+            HdrPorFora(false);
+            Diz("   (simulado: a troca de telas derrubou o HDR) " + Estado());
+        }
         Vigiar("uma tela", 26);
         Foto("umatela-so-esta");
 

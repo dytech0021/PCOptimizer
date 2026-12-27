@@ -6,26 +6,40 @@ using System.Threading.Tasks;
 namespace PCOptimizer.Services
 {
     /// <summary>
-    /// Leva o valor de uma barra até um dispositivo que pode ser lento, fora da
-    /// thread de UI. Só o valor MAIS RECENTE interessa: o que mudou durante um
-    /// envio é pulado, então o dispositivo nunca fica mais que um envio atrás.
+    /// Leva o valor de uma barra até um monitor que pode ser lento, fora da thread
+    /// de UI. Só o valor MAIS RECENTE interessa: o que mudou durante um envio é
+    /// pulado, então o monitor nunca fica mais que um envio atrás.
     ///
-    /// Monitor pelo cabo (DDC/CI) às vezes aceita o comando e não obedece. Com
-    /// <paramref name="confirmAfterMs"/>, o último valor é reenviado quando a barra
-    /// para — é o que garante que o brilho termina onde a barra está.
+    /// Depois de cada envio há uma folga pelo menos do tamanho dele. Enquanto um
+    /// comando está em andamento a placa de vídeo pode segurar o desenho da tela;
+    /// com envios colados, o botão da barra fica parado debaixo do mouse.
+    ///
+    /// Quando a barra para, <paramref name="settle"/> recebe o valor final uma vez.
     /// </summary>
-    public sealed class LatestValueSender(string name, Func<int, bool> send, int confirmAfterMs = 0)
+    public sealed class LatestValueSender(string name, Func<int, bool> send,
+                                          Func<int, bool> settle, int settleAfterMs)
     {
+        private const int HeldLimitMs = 10_000;
+
         private readonly object _gate = new();
         private int _wanted;
-        private bool _running;
+        private bool _running, _held;
+
+        /// <summary>Tempo mínimo entre o começo de um envio e o do próximo.</summary>
+        public int MinIntervalMs { get; set; }
+
+        /// <summary>A barra está na mão: o valor final espera ela ser solta.</summary>
+        public bool Held
+        {
+            set { lock (_gate) { _held = value; Monitor.Pulse(_gate); } }
+        }
 
         public void Post(int value)
         {
             lock (_gate)
             {
                 _wanted = value;
-                Monitor.Pulse(_gate);          // acorda a espera da confirmação
+                Monitor.Pulse(_gate);          // acorda a espera do valor final
                 if (_running) return;
                 _running = true;
             }
@@ -41,37 +55,43 @@ namespace PCOptimizer.Services
             while (true)
             {
                 int value;
-                bool confirming = false;
+                bool last = false;
                 lock (_gate)
                 {
                     if (sent == _wanted)
                     {
-                        // Parado no valor certo: espera um pouco por outro movimento.
-                        if (Monitor.Wait(_gate, Math.Max(confirmAfterMs, 150)) || sent != _wanted) continue;
-                        confirming = confirmAfterMs > 0;
-                        if (!confirming) { _running = false; break; }
+                        // Parado no valor certo: espera outro movimento ou, com a barra
+                        // na mão, que ela seja solta (com limite, para nunca ficar preso).
+                        bool held = _held;
+                        if (Monitor.Wait(_gate, held ? HeldLimitMs : settleAfterMs)
+                            || sent != _wanted || _held != held) continue;
+                        last = true;
                     }
                     value = _wanted;
                 }
 
                 var clock = Stopwatch.StartNew();
                 bool ok = false;
-                try { ok = send(value); }
+                try { ok = (last ? settle : send)(value); }
                 catch (Exception ex) { Logger.Error(ex, "Envio/" + name); }
-                clock.Stop();
+                int took = (int)clock.ElapsedMilliseconds;
                 sent = value;
 
-                if (confirming)
+                if (last)
                     lock (_gate)
                     {
                         if (_wanted != value) continue;   // mexeu de novo: segue
                         _running = false;
                         break;
                     }
+
                 count++;
                 if (!ok) failures++;
-                total += clock.ElapsedMilliseconds;
-                worst = Math.Max(worst, clock.ElapsedMilliseconds);
+                total += took;
+                worst = Math.Max(worst, took);
+
+                int pause = Math.Max(took, MinIntervalMs - took);
+                if (pause >= 5) Thread.Sleep(pause);
             }
             // O tempo de cada envio depende do monitor: sem isto no log, só dá para adivinhar.
             if (count >= 5 || failures > 0)

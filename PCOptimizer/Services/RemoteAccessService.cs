@@ -52,6 +52,10 @@ namespace PCOptimizer.Services
             NightLightService.Reset();
             GammaRampService.Reset();
 
+            // Com o HDR mantido, as trocas de tela e resolução não podem derrubá-lo;
+            // nos dois casos a correção automática fica calada: é o app que está mudando.
+            var hdr = HdrKeeper.Start();
+
             // Anota o estado ORIGINAL de HDR/ACM antes de mexer em qualquer coisa
             // (as trocas de topologia/resolução mais abaixo alteram esses valores).
             List<HdrInfo> hdrOn, wcgOn;
@@ -90,7 +94,8 @@ namespace PCOptimizer.Services
 
             if (keepHdr)
             {
-                if (hdrOn.Count > 0) steps.Add("• HDR mantido");
+                await hdr.RestoreAsync();
+                if (hdrOn.Count > 0) steps.Add(HdrService.AnyHdrOn() ? "✅ HDR mantido" : "⚠ HDR caiu");
             }
             else
             {
@@ -158,7 +163,8 @@ namespace PCOptimizer.Services
         /// Windows insistir em voltar, vira um ciclo infinito piscando a tela.
         /// </summary>
         /// <summary>
-        /// Garante o HDR desligado, tentando na ordem: (1) API do DisplayConfig e,
+        /// Garante o HDR desligado (menos nas telas de <paramref name="keep"/>),
+        /// tentando na ordem: (1) API do DisplayConfig e,
         /// se ela for recusada nesta máquina, (2) o atalho nativo Win+Alt+B, que é
         /// o mesmo caminho da interface do Windows. Devolve o que aconteceu.
         /// </summary>
@@ -168,30 +174,35 @@ namespace PCOptimizer.Services
         /// estava sem HDR, LIGA — e num vigia automático isso vira cabo de guerra,
         /// com a tela piscando entre normal e saturado.
         /// </param>
-        public static async Task<(bool Ok, string Detail)> EnsureHdrOffAsync(bool allowHotkey)
+        public static async Task<(bool Ok, string Detail)> EnsureHdrOffAsync(
+            bool allowHotkey, IReadOnlySet<string>? keep = null)
         {
-            if (!HdrService.AnyHdrOn()) return (true, "HDR já estava desligado");
+            bool StillOn() => HdrService.GetAllHdrInfo()
+                                        .Any(h => h.IsEnabled && keep?.Contains(h.Id) != true);
+            if (!StillOn()) return (true, "HDR já estava desligado");
 
+            HdrKeeper.Release();
             string detail = "";
             try
             {
                 foreach (var h in HdrService.GetAllHdrInfo())
-                    if (h.IsSupported && h.IsEnabled)
+                    if (h.IsSupported && h.IsEnabled && keep?.Contains(h.Id) != true)
                         HdrService.SetHdrEnabledEx(h.AdapterIdLow, h.AdapterIdHigh,
                                                    h.TargetId, false, out detail);
             }
             catch (Exception ex) { Logger.Error(ex, "EnsureHdrOffAsync/api"); }
 
             await Task.Delay(1500);
-            if (!HdrService.AnyHdrOn()) return (true, "HDR desligado pela API");
+            if (!StillOn()) return (true, "HDR desligado pela API");
 
-            if (!allowHotkey)
+            // O atalho alterna todas as telas: não serve se alguma é para ficar em HDR.
+            if (!allowHotkey || keep?.Count > 0)
                 return (false, $"A API recusou desligar o HDR. {detail}");
 
             // Último recurso, e só a pedido do usuário
             HdrService.PressHdrHotkey();
             await Task.Delay(2000);
-            if (!HdrService.AnyHdrOn())
+            if (!StillOn())
                 return (true, "HDR desligado pelo atalho Win+Alt+B");
 
             return (false, $"Não consegui desligar o HDR. {detail}. " +
@@ -203,10 +214,25 @@ namespace PCOptimizer.Services
         // ficar verificando de tempos em tempos (o que virava cabo de guerra e
         // piscava a tela), o app reage ao EVENTO de mudança de vídeo: uma
         // correção por evento, com trava enquanto corrige e carência depois.
+        //
+        // O mesmo evento acontece quando alguém fica com uma tela só (Win+P), muda a
+        // resolução ou pluga um monitor. Por isso só se desfaz o HDR que LIGOU
+        // SOZINHO na mudança: tela que já estava em HDR continua em HDR.
         private static bool _autoHooked;
         private static bool _autoBusy;
+        private static int _changeSerial;
         private static DateTime _autoLastFix = DateTime.MinValue;
         private const int AutoCooldownSeconds = 30;
+        private static readonly HdrMemory _hdr = new();
+
+        /// <summary>
+        /// O HDR como está agora foi escolhido — pelo usuário ou por algo que ele
+        /// acionou no app. A correção automática passa a respeitar este estado.
+        /// </summary>
+        public static void HdrChosen() => _hdr.Choose(HdrScreens(HdrService.GetAllHdrInfo()));
+
+        private static IEnumerable<(string, bool)> HdrScreens(List<HdrInfo> screens) =>
+            screens.Select(h => (h.Id, h.IsEnabled));
 
         /// <summary>Liga/desliga a escuta do evento de mudança de vídeo.</summary>
         public static void SetAutoFixHook(bool on)
@@ -215,6 +241,7 @@ namespace PCOptimizer.Services
             {
                 if (on && !_autoHooked)
                 {
+                    _ = Task.Run(HdrChosen);      // o ponto de partida
                     Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
                     _autoHooked = true;
                     Logger.Info("AutoFix de cor: escutando mudanças de vídeo");
@@ -233,47 +260,62 @@ namespace PCOptimizer.Services
 
         /// <summary>
         /// Silencia a correção automática por alguns segundos. Usado sempre que é o
-        /// PRÓPRIO app que muda o vídeo (16:9, maximizar tela, ligar/desligar
-        /// monitor): essas mudanças disparam o mesmo evento de uma reconexão
-        /// remota, e sem isso o app desligava o HDR do usuário por engano.
+        /// PRÓPRIO app que muda o vídeo ou o HDR: isso dispara o mesmo evento de uma
+        /// reconexão remota.
         /// </summary>
         public static void SuppressAutoFixFor(int seconds)
-            => _suppressUntil = DateTime.Now.AddSeconds(seconds);
+        {
+            var until = DateTime.Now.AddSeconds(seconds);
+            if (until > _suppressUntil) _suppressUntil = until;
+        }
 
         private static void OnDisplaySettingsChanged(object? sender, EventArgs e)
         {
             if (!SettingsService.Current.AutoFixColorOnDisplayChange) return;
-            if (DateTime.Now < _suppressUntil) return;  // mudança feita pelo app
             if (_autoBusy) return;   // a nossa própria correção dispara este evento
-            if ((DateTime.Now - _autoLastFix).TotalSeconds < AutoCooldownSeconds) return;
-            _ = HandleDisplayChangeAsync();
+            _ = HandleDisplayChangeAsync(
+                mayFix: DateTime.Now >= _suppressUntil          // não foi o app que mudou
+                        && (DateTime.Now - _autoLastFix).TotalSeconds >= AutoCooldownSeconds);
         }
 
-        private static async Task HandleDisplayChangeAsync()
+        private static async Task HandleDisplayChangeAsync(bool mayFix)
         {
-            _autoBusy = true;
+            int serial = ++_changeSerial;
             try
             {
                 await Task.Delay(2500); // deixa o vídeo assentar antes de olhar
+                if (serial != _changeSerial || _autoBusy) return;   // veio outra mudança: ela cuida
 
+                var screens = await Task.Run(HdrService.GetAllHdrInfo);
+                var now = DateTime.Now;
+                var main = screens.Find(h => h.SourceX == 0 && h.SourceY == 0);
                 // Só age se a tela REALMENTE está no estado que satura o remoto
-                uint mode = PrimaryColorMode();
-                if (mode != 1 && mode != 2) return;   // já está em SDR
+                bool hdrByItself = main is { ActiveColorMode: 2 } && !_hdr.UsesHdr(main.Id, now);
+                if (!mayFix || !(hdrByItself || main is { ActiveColorMode: 1 }))
+                {
+                    _hdr.See(HdrScreens(screens), now);
+                    return;
+                }
 
-                Logger.Info($"AutoFix: vídeo mudou e a tela está em " +
-                            $"{(mode == 2 ? "HDR" : "WCG")} — corrigindo");
-                string result = await FixColorNowAsync();
-                Logger.Info("AutoFix: " + result);
+                _autoBusy = true;
+                try
+                {
+                    Logger.Info($"AutoFix: vídeo mudou e a tela {(hdrByItself ? "foi para HDR sozinha" : "está em WCG")} — corrigindo");
+                    var keep = screens.Where(h => h.IsEnabled && _hdr.UsesHdr(h.Id, now)).Select(h => h.Id)
+                                      .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                    Logger.Info("AutoFix: " + await FixColorNowAsync(keep));
+                }
+                finally
+                {
+                    _autoLastFix = DateTime.Now;   // carência conta a partir do FIM
+                    _autoBusy = false;
+                }
             }
             catch (Exception ex) { Logger.Error(ex, "HandleDisplayChangeAsync"); }
-            finally
-            {
-                _autoLastFix = DateTime.Now;   // carência conta a partir do FIM
-                _autoBusy = false;
-            }
         }
 
-        public static async Task<string> FixColorNowAsync()
+        /// <param name="keep">Telas em que o HDR deve ficar como está.</param>
+        public static async Task<string> FixColorNowAsync(IReadOnlySet<string>? keep = null)
         {
             try
             {
@@ -284,11 +326,12 @@ namespace PCOptimizer.Services
 
                 // 1) Desliga o HDR (API e, se ela falhar, o atalho do Windows)
                 var (ok, detail) = hasHdr
-                    ? await EnsureHdrOffAsync(allowHotkey: true)
+                    ? await EnsureHdrOffAsync(allowHotkey: true, keep)
                     : (true, "HDR não se aplica");
 
                 // 2) Com o HDR fora do caminho, desliga o gamut largo
                 bool wcgOk = await SetWcgVerifiedAsync(enable: false, _ => true, requireMatch: false);
+                HdrChosen();
 
                 if (!ok) return "⚠ " + detail;
                 if (!wcgOk) return $"⚠ HDR desligado, mas o gamut largo não desligou ({detail})";
@@ -352,6 +395,16 @@ namespace PCOptimizer.Services
         {
             var s = SettingsService.Current;
             if (!GuardNeeded()) { StopGuard(); return; }
+            // Várias telas de volta sem passar pelo botão (Win+P, Configurações): o
+            // modo acabou na prática, e o HDR volta a ser escolha do usuário.
+            if (s.MultiMonitorDisabled && MonitorTopologyService.ActiveScreenCount() > 1)
+            {
+                Logger.Info("Vigia: as outras telas voltaram — parando de segurar o HDR desligado");
+                s.RemoteEnforceHdrOff = s.RemoteEnforceAcmOff = false;
+                SettingsService.Save();
+                StopGuard();
+                return;
+            }
             if (_guardBusy) return;
             _guardBusy = true;
 
@@ -439,6 +492,7 @@ namespace PCOptimizer.Services
             s.RemoteEnforceHdrOff = false;
             s.RemoteEnforceAcmOff = false;
             StopGuard();
+            var hdr = HdrKeeper.Start();     // HDR que ficou ligado no modo continua ligado
 
             // 1) Resolução nativa
             if (s.RemoteResActive)
@@ -453,7 +507,8 @@ namespace PCOptimizer.Services
             bool topo = await Task.Run(MonitorTopologyService.ExtendAll);
             if (topo) s.MultiMonitorDisabled = false;
             steps.Add(topo ? "✅ todas as telas" : "⚠ telas: Win+P → Estender");
-            await Task.Delay(2500);
+            await Task.Delay(1000);
+            await hdr.RestoreAsync();
 
             // 3) HDR de volta nas telas onde estava ligado
             if (s.RemotePrevHdr)
@@ -566,9 +621,11 @@ namespace PCOptimizer.Services
 
         public static async Task<bool> SetSingleScreenAsync(bool single)
         {
+            var hdr = HdrKeeper.Start();
             bool ok = await Task.Run(() => single
                 ? MonitorTopologyService.UsePrimaryOnly()
                 : MonitorTopologyService.ExtendAll());
+            await hdr.RestoreAsync();
             if (ok)
             {
                 SettingsService.Current.MultiMonitorDisabled = single;
@@ -577,10 +634,15 @@ namespace PCOptimizer.Services
             return ok;
         }
 
-        public static async Task<bool> Set1080Async(bool on) =>
-            await Task.Run(() => on
+        public static async Task<bool> Set1080Async(bool on)
+        {
+            var hdr = HdrKeeper.Start();
+            bool ok = await Task.Run(() => on
                 ? DisplayResolutionService.ApplyRemote1080()
                 : DisplayResolutionService.RestoreNative());
+            await hdr.RestoreAsync();
+            return ok;
+        }
 
         public static Task<bool> SetHdrAllAsync(bool enable) =>
             SetHdrVerifiedAsync(enable, h => true);
@@ -607,6 +669,15 @@ namespace PCOptimizer.Services
         /// </summary>
         private static async Task<bool> SetHdrVerifiedAsync(
             bool enable, Func<HdrInfo, bool> match, bool requireMatch = false)
+        {
+            HdrKeeper.Release();
+            SuppressAutoFixFor(15);
+            try { return await SetHdrRetryingAsync(enable, match, requireMatch); }
+            finally { HdrChosen(); }
+        }
+
+        private static async Task<bool> SetHdrRetryingAsync(
+            bool enable, Func<HdrInfo, bool> match, bool requireMatch)
         {
             for (int attempt = 0; attempt < 4; attempt++)
             {

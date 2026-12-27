@@ -229,8 +229,16 @@ namespace PCOptimizer.Views
                 container.Children.Add(MakeGameArButton(mc, gameAr));
 
             // A barra é só a barra: quem se adapta à velocidade do monitor é o envio.
-            var brightness = new LatestValueSender(entry.Name, v => SendBrightness(mc, v),
-                                                   IsDdc(mc) ? DdcConfirmMs : 0);
+            LatestValueSender brightness = null!;
+            brightness = new LatestValueSender(entry.Name, v => SendBrightness(mc, brightness, v),
+                v => SettleBrightness(mc, v), mc.HdrEnabled ? HdrSettleMs : DdcConfirmMs)
+                { MinIntervalMs = mc.HdrEnabled ? 0 : CableIntervalMs };
+            var drawing = new DrawMeter(entry.Name);
+            WatchGrab(sliderB, held =>
+            {
+                drawing.Run(held);
+                if (mc.HdrEnabled) brightness.Held = held;
+            });
             int lastBrightness = (int)Math.Round(sliderB.Value);
             sliderB.ValueChanged += (_, ev) =>
             {
@@ -250,8 +258,9 @@ namespace PCOptimizer.Views
             if (sliderC != null && txtC != null)
             {
                 var capturedTxtC = txtC;
+                bool SendContrast(int v) => MonitorService.SetContrastForIndex(mc.Index, v);
                 var contrast = new LatestValueSender(entry.Name + " contraste",
-                    v => MonitorService.SetContrastForIndex(mc.Index, v), DdcConfirmMs);
+                    SendContrast, SendContrast, DdcConfirmMs) { MinIntervalMs = CableIntervalMs };
                 int lastContrast = (int)Math.Round(sliderC.Value);
                 sliderC.ValueChanged += (_, ev) =>
                 {
@@ -267,28 +276,69 @@ namespace PCOptimizer.Views
             return container;
         }
 
-        /// <summary>Parado por este tempo, o último valor é reenviado ao monitor.</summary>
+        /// <summary>
+        /// Parado por este tempo, o último valor é reenviado: pelo cabo (DDC/CI) o
+        /// monitor às vezes aceita o comando e não obedece.
+        /// </summary>
         private const int DdcConfirmMs = 200;
 
-        private static bool IsDdc(MonitorControl mc) => !mc.IsSoftware && !mc.IsWmi && !mc.HdrEnabled;
+        /// <summary>Intervalo entre comandos pelo cabo durante um arraste.</summary>
+        private const int CableIntervalMs = 80;
 
-        /// <summary>Um envio de brilho, fora da thread de UI (ver LatestValueSender).</summary>
-        private static bool SendBrightness(MonitorControl mc, int percent)
+        /// <summary>
+        /// Barra do HDR solta há este tempo: grava de vez. A gravação pausa a tela, e
+        /// quem arrasta várias vezes seguidas não pode encontrá-la no meio do caminho.
+        /// </summary>
+        private const int HdrSettleMs = 800;
+
+        /// <summary>Um passo do arraste, fora da thread de UI (ver LatestValueSender).</summary>
+        private static bool SendBrightness(MonitorControl mc, LatestValueSender sender, int percent)
         {
             // HDR ativo: ajusta o brilho do conteúdo SDR (DDC/gamma são ignorados
             // pelo monitor em HDR). Se a chamada falhar (Windows antigo), cai nos
             // caminhos normais abaixo.
             if (mc.HdrEnabled && !mc.SdrUnavailable)
             {
-                if (HdrService.SetSdrBrightness(mc.HdrAdapterIdLow, mc.HdrAdapterIdHigh, mc.HdrTargetId, percent))
-                    return true;
+                if (!mc.NoLiveHdr)
+                {
+                    if (HdrService.DragSdrBrightness(MonitorService.HandleOf(mc.GdiDevice),
+                            mc.HdrAdapterIdLow, mc.HdrAdapterIdHigh, mc.HdrTargetId, percent)) return true;
+                    Logger.Warn($"Brilho: sem ajuste ao vivo no HDR de {mc.GdiDevice} — gravando a cada passo");
+                    mc.NoLiveHdr = true;
+                    sender.MinIntervalMs = 300;    // cada gravação pausa a tela: bem espaçadas
+                }
+                if (SaveHdrBrightness(mc, percent)) return true;
                 mc.SdrUnavailable = true;
+                sender.MinIntervalMs = CableIntervalMs;
             }
             if (mc.IsWmi) return MonitorService.SetWmiBrightness(percent);
             if (mc.IsSoftware)
                 return SoftwareBrightnessService.SetBrightness(mc.OverlayKey, mc.ScreenLeft, mc.ScreenTop,
                     mc.ScreenWidth, mc.ScreenHeight, percent);
             return MonitorService.SetBrightnessForIndex(mc.Index, percent);
+        }
+
+        /// <summary>A barra parou: o que falta para o valor valer de vez.</summary>
+        private static bool SettleBrightness(MonitorControl mc, int percent)
+        {
+            if (mc.HdrEnabled && !mc.SdrUnavailable) return SaveHdrBrightness(mc, percent);
+            return mc.IsWmi || mc.IsSoftware || MonitorService.SetBrightnessForIndex(mc.Index, percent);
+        }
+
+        private static bool SaveHdrBrightness(MonitorControl mc, int percent) =>
+            HdrService.SetSdrBrightness(mc.HdrAdapterIdLow, mc.HdrAdapterIdHigh, mc.HdrTargetId, percent);
+
+        /// <summary>Avisa quando a barra é pega e quando é solta.</summary>
+        private static void WatchGrab(Slider slider, Action<bool> held)
+        {
+            slider.AddHandler(PreviewMouseLeftButtonDownEvent,
+                new MouseButtonEventHandler((_, _) => held(true)), handledEventsToo: true);
+            slider.AddHandler(PreviewMouseLeftButtonUpEvent,
+                new MouseButtonEventHandler((_, _) => held(false)), handledEventsToo: true);
+            slider.AddHandler(LostMouseCaptureEvent, new MouseEventHandler((_, e) =>
+            {
+                if (e.LeftButton == MouseButtonState.Released) held(false);
+            }), handledEventsToo: true);
         }
 
         /// <summary>

@@ -74,11 +74,8 @@ namespace PCOptimizer.Views
                 btn.IsEnabled = false;
                 try
                 {
-                    // Trocar de resolução faz o Windows reaplicar a configuração
-                    // daquele modo e pode derrubar o HDR. Anota o que estava ligado
-                    // para devolver no fim — o 16:9 é sobre proporção, não sobre cor.
-                    var hdrWasOn = HdrService.SnapshotHdrOnTargets();
-                    RemoteAccessService.SuppressAutoFixFor(15);
+                    // O 16:9 é sobre proporção, não sobre cor: o HDR fica como está.
+                    var hdr = HdrKeeper.Start();
 
                     var s = SettingsService.Current;
                     string? savedKey = FindGameArKey(mc.HardwareId);
@@ -173,12 +170,7 @@ namespace PCOptimizer.Views
                         return;
                     }
 
-                    await Task.Delay(1500);
-
-                    // Devolve o HDR que a troca de resolução tenha derrubado
-                    int back = await Task.Run(() => HdrService.RestoreHdrOnTargets(hdrWasOn));
-                    if (back > 0) await Task.Delay(1200);
-
+                    await hdr.RestoreAsync(() => _ = ReloadMonitorsAsync());
                     await ReloadMonitorsAsync();
                 }
                 finally { btn.IsEnabled = true; }

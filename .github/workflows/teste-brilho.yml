@@ -7,6 +7,7 @@ name: Teste da barra de brilho
 #   ddc    — monitor simulado que demora a obedecer (dxva2.dll falsa)
 #   umatela — o HDR continua ligado ao ficar com uma tela só e ao voltar
 #             (-autofix: com "Corrigir sozinho ao reconectar" ligado)
+#   botoes — idem ao usar os botões de HDR, do acesso remoto e do ajuste fino
 on:
   push:
     branches: [ 'claude/**' ]
@@ -24,8 +25,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        versao: [ v1.104.1 ]   # atual = este código; tag = programa publicado
-        cenario: [ umatela, umatela-autofix ]
+        versao: [ atual ]      # este código
+        cenario: [ comum, hdr, ddc, umatela, umatela-autofix, botoes ]
+        include:               # o último publicado com os defeitos, para comparar
+          - { versao: v1.104.1, cenario: hdr }
+          - { versao: v1.104.1, cenario: umatela }
+          - { versao: v1.104.1, cenario: umatela-autofix }
+          - { versao: v1.104.1, cenario: botoes }
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
@@ -45,7 +51,7 @@ jobs:
         shell: powershell
         run: New-NetFirewallRule -DisplayName teste -Direction Outbound -Program "$PWD\app\PCOptimizer.exe" -Action Block | Out-Null
       - name: Monitor virtual com HDR
-        if: matrix.cenario == 'hdr' || startsWith(matrix.cenario, 'umatela')
+        if: matrix.cenario != 'comum' && matrix.cenario != 'ddc'
         shell: powershell
         run: tools/ui-test/monitor-virtual.ps1
       - name: Monitor lento simulado
@@ -62,9 +68,10 @@ jobs:
             'hdr'             { @('--hdr') }
             'umatela'         { @('--umatela') }
             'umatela-autofix' { @('--umatela', '--autofix') }
+            'botoes'          { @('--botoes') }
             default           { @() }
           }
-          & teste/TesteBarra.exe --exe app/PCOptimizer.exe --rotulo '${{ matrix.versao }}' @extra
+          & teste/TesteBarra.exe --exe app/PCOptimizer.exe --rotulo '${{ matrix.versao }}' --limite 120 @extra
           exit $LASTEXITCODE
       - uses: actions/upload-artifact@v4
         if: always()
