@@ -19,26 +19,26 @@ permissions:
 
 jobs:
   brilho:
-    name: ${{ matrix.versao }} / ${{ matrix.cenario }} ${{ matrix.modo }} ${{ matrix.vez }}
+    name: ${{ matrix.versao }} / ${{ matrix.cenario }} ${{ matrix.modo }} ${{ matrix.tela }} folga${{ matrix.folga }} ${{ matrix.vez }}
     runs-on: windows-2025
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        versao: [ atual ]      # este código
-        cenario: [ botoes ]
-        include:               # o último publicado com os defeitos, para comparar
-          - { versao: atual, cenario: hdr, modo: hoje }
-          - { versao: atual, cenario: hdr, modo: hoje, vez: 2 }
-          - { versao: v1.104.1, cenario: botoes }
-          - { versao: atual, cenario: hdr, modo: vivo }
-          - { versao: atual, cenario: hdr, modo: vivo, vez: 2 }
-          - { versao: atual, cenario: hdr, modo: vivo250 }
-          - { versao: atual, cenario: hdr, modo: vivo250, vez: 2 }
-          - { versao: atual, cenario: hdr, modo: nada }
-          - { versao: atual, cenario: hdr, modo: nada, vez: 2 }
+        include:
+          - { versao: v1.104.1, cenario: hdr, tela: 800x600 }
+          - { versao: atual, cenario: hdr, modo: hoje, tela: 800x600 }
+          - { versao: atual, cenario: hdr, modo: hoje, tela: 800x600, vez: 2 }
+          - { versao: atual, cenario: hdr, modo: vivo, tela: 800x600 }
+          - { versao: atual, cenario: hdr, modo: vivo, tela: 800x600, vez: 2 }
+          - { versao: atual, cenario: hdr, modo: vivo, folga: 2 }
+          - { versao: atual, cenario: hdr, modo: vivo, folga: 2, vez: 2 }
+          - { versao: atual, cenario: hdr, modo: vivo, folga: 3 }
+          - { versao: atual, cenario: hdr, modo: vivo, folga: 3, vez: 2 }
     env:
       PCO_COMPARATIVO: ${{ matrix.modo }}
+      PCO_FOLGA: ${{ matrix.folga }}
+      HDR_MODO: ${{ matrix.tela }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v4
@@ -75,5 +75,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: tela-${{ matrix.versao }}-${{ matrix.cenario }}-${{ matrix.modo }}-${{ matrix.vez }}
+          name: tela-${{ strategy.job-index }}
           path: tela-*.png

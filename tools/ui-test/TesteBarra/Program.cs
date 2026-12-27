@@ -140,8 +140,11 @@ static unsafe partial class Teste
         {
             var dm = new DEVMODE { Size = (ushort)Marshal.SizeOf<DEVMODE>(), Device = "", Form = "" };
             if (!EnumDisplaySettingsW(s.DeviceName, -1, ref dm)) continue;
-            dm.W = 1920; dm.H = 1080; dm.Fields = 0x80000 | 0x100000;
-            Console.WriteLine($"{s.DeviceName} 1920x1080: {ChangeDisplaySettingsExW(s.DeviceName, ref dm, IntPtr.Zero, 1, IntPtr.Zero)}");
+            // Sem placa de vídeo, quem desenha a tela HDR é o processador: numa tela
+            // menor o custo do desenho some e sobra o do programa.
+            var modo = (Environment.GetEnvironmentVariable("HDR_MODO") is { Length: > 0 } hm ? hm : "1920x1080").Split('x');
+            dm.W = uint.Parse(modo[0]); dm.H = uint.Parse(modo[1]); dm.Fields = 0x80000 | 0x100000;
+            Console.WriteLine($"{s.DeviceName} {dm.W}x{dm.H}: {ChangeDisplaySettingsExW(s.DeviceName, ref dm, IntPtr.Zero, 1, IntPtr.Zero)}");
         }
         Thread.Sleep(3000);
         foreach (var h in HdrService.GetAllHdrInfo().Where(h => h.IsSupported && !h.IsEnabled))

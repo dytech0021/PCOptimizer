@@ -28,6 +28,9 @@ namespace PCOptimizer.Services
         /// <summary>Tempo mínimo entre o começo de um envio e o do próximo.</summary>
         public int MinIntervalMs { get; set; }
 
+        /// <summary>Folga depois de cada envio, em múltiplos do tempo que ele levou.</summary>
+        public int Rest { get; set; } = 1;
+
         /// <summary>A barra está na mão: o valor final espera ela ser solta.</summary>
         public bool Held
         {
@@ -90,7 +93,7 @@ namespace PCOptimizer.Services
                 total += took;
                 worst = Math.Max(worst, took);
 
-                int pause = Math.Max(took, MinIntervalMs - took);
+                int pause = Math.Max(took * Rest, MinIntervalMs - took);
                 if (pause >= 5) Thread.Sleep(pause);
             }
             // O tempo de cada envio depende do monitor: sem isto no log, só dá para adivinhar.
