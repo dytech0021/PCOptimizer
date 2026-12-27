@@ -2,6 +2,7 @@
 // posição do ponteiro com a do botão da barra NOS PIXELS DA TELA — não com o que
 // o programa diz. Só roda na máquina de teste.
 //   TesteBarra --exe app\PCOptimizer.exe --rotulo v1.2.3 [--hdr] [--limite 200]
+//   TesteBarra --exe ... --umatela [--autofix]     o HDR sobrevive ao "Só esta"? (UmaTela.cs)
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -14,7 +15,7 @@ using System.Windows.Automation;
 using PCOptimizer.Services;
 using Screen = System.Windows.Forms.Screen;
 
-static unsafe class Teste
+static unsafe partial class Teste
 {
     #region Win32
     [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr c);
@@ -88,12 +89,13 @@ static unsafe class Teste
     {
         string Arg(string n, string p = "") { int i = Array.IndexOf(a, "--" + n); return i >= 0 && i + 1 < a.Length ? a[i + 1] : p; }
         string exe = Path.GetFullPath(Arg("exe")), rotulo = Arg("rotulo", "app");
-        bool hdr = a.Contains("--hdr");
+        bool umaTela = a.Contains("--umatela"), hdr = umaTela || a.Contains("--hdr");
         double limite = double.Parse(Arg("limite", "200"));
         SetProcessDpiAwarenessContext(new IntPtr(-4));
         timeBeginPeriod(1);
 
         if (hdr) LigarHdr();
+        if (umaTela) PrepararUmaTela(a.Contains("--autofix"));
         var p = Process.Start(new ProcessStartInfo(exe) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(exe)! })!;
         try
         {
@@ -109,7 +111,8 @@ static unsafe class Teste
             SetWindowPos(new IntPtr(janela.Current.NativeWindowHandle), IntPtr.Zero, destino.X, destino.Y, 0, 0, 0x1 | 0x4 | 0x10);
             Thread.Sleep(2500);
 
-            foreach (var b in Barras(janela)) Testar(b, limite);
+            if (umaTela) TestarUmaTela(janela, p);
+            else foreach (var b in Barras(janela)) Testar(b, limite);
             Foto(rotulo + (hdr ? "-hdr" : ""));
         }
         catch (Exception ex) { _falhas.Add(ex.Message); Console.WriteLine(ex); Foto(rotulo + "-erro"); }
@@ -117,6 +120,7 @@ static unsafe class Teste
 
         MostrarLog();
         string titulo = $"{rotulo}{(hdr ? " HDR" : "")}{(Environment.GetEnvironmentVariable("DDC_MS") is { Length: > 0 } d ? $" DDC {d} ms" : "")}";
+        if (umaTela) titulo += a.Contains("--autofix") ? " uma tela + corrigir sozinho" : " uma tela";
         Console.WriteLine($"::notice title={titulo}::{string.Join("%0A", _resumo)}");
         if (_falhas.Count == 0) { Console.WriteLine("PASSOU"); return 0; }
         Console.WriteLine($"::error title={titulo}::{string.Join("%0A", _falhas)}");

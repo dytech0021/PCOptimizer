@@ -5,10 +5,12 @@ name: Teste da barra de brilho
 #   comum  — brilho por software (a máquina de teste não tem DDC/CI)
 #   hdr    — monitor virtual com HDR ligado, pela chamada real do Windows
 #   ddc    — monitor simulado que demora a obedecer (dxva2.dll falsa)
+#   umatela — o HDR continua ligado ao ficar com uma tela só e ao voltar
+#             (-autofix: com "Corrigir sozinho ao reconectar" ligado)
 on:
   push:
     branches: [ 'claude/**' ]
-    paths: [ 'PCOptimizer/**', 'tools/ui-test/**', '.github/workflows/teste-brilho.yml' ]
+    paths: [ 'PCOptimizer/**', 'tools/ui-test/TesteBarra/**', 'tools/ui-test/*.*', '.github/workflows/teste-brilho.yml' ]
   workflow_dispatch:
 
 permissions:
@@ -22,8 +24,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        versao: [ atual, v1.104.1 ]   # tag = programa publicado, para comparar
-        cenario: [ comum, hdr, ddc ]
+        versao: [ v1.104.1 ]   # atual = este código; tag = programa publicado
+        cenario: [ umatela, umatela-autofix ]
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
@@ -43,7 +45,7 @@ jobs:
         shell: powershell
         run: New-NetFirewallRule -DisplayName teste -Direction Outbound -Program "$PWD\app\PCOptimizer.exe" -Action Block | Out-Null
       - name: Monitor virtual com HDR
-        if: matrix.cenario == 'hdr'
+        if: matrix.cenario == 'hdr' || startsWith(matrix.cenario, 'umatela')
         shell: powershell
         run: tools/ui-test/monitor-virtual.ps1
       - name: Monitor lento simulado
@@ -53,11 +55,16 @@ jobs:
           gcc -O2 -shared -o app/dxva2.dll tools/ui-test/dxva2-falsa.c -luser32
           "DDC_MS=80" >> $env:GITHUB_ENV
           "DDC_LOG=$PWD\ddc.log" >> $env:GITHUB_ENV
-      - name: Arrastar as barras
+      - name: Testar
         shell: pwsh
         run: |
-          $extra = if ('${{ matrix.cenario }}' -eq 'hdr') { '--hdr' }
-          & teste/TesteBarra.exe --exe app/PCOptimizer.exe --rotulo '${{ matrix.versao }}' $extra
+          $extra = switch ('${{ matrix.cenario }}') {
+            'hdr'             { @('--hdr') }
+            'umatela'         { @('--umatela') }
+            'umatela-autofix' { @('--umatela', '--autofix') }
+            default           { @() }
+          }
+          & teste/TesteBarra.exe --exe app/PCOptimizer.exe --rotulo '${{ matrix.versao }}' @extra
           exit $LASTEXITCODE
       - uses: actions/upload-artifact@v4
         if: always()

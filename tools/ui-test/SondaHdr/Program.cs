@@ -12,6 +12,10 @@ using PCOptimizer.Services;
 using Vortice.Direct3D;
 using Vortice.Direct3D11;
 using Vortice.DXGI;
+using Windows.Graphics.Capture;
+using Windows.Graphics.DirectX;
+using Windows.Graphics.DirectX.Direct3D11;
+using WinRT;
 
 static class Sonda
 {
@@ -100,61 +104,75 @@ static class Sonda
     static readonly Stopwatch _rel = Stopwatch.StartNew();
     static volatile bool _parar;
 
-    static void Capturar()
-    {
-        while (!_parar)
-        {
-            try { CapturarAteCair(); }
-            catch (Exception ex) { Console.WriteLine("captura caiu: " + ex.Message.Trim()); Thread.Sleep(200); }
-        }
-    }
+    // Captura do próprio Windows, em HDR: branco SDR = nível/1000 (1,00 = 80 nits).
+    [ComImport, Guid("3628E81B-3CAC-4C60-B7F4-23CE0E0C3356"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IItemInterop { IntPtr CreateForWindow(IntPtr w, ref Guid iid); IntPtr CreateForMonitor(IntPtr m, ref Guid iid); }
+    [ComImport, Guid("A9B3D012-3DF2-4EE3-B8D1-8695F457D3C1"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IAcesso { IntPtr GetInterface(ref Guid iid); }
+    [DllImport("d3d11.dll")] static extern int CreateDirect3D11DeviceFromDXGIDevice(IntPtr dxgi, out IntPtr dev);
 
-    static void CapturarAteCair()
+    static ID3D11Device _dev = null!;
+    static ID3D11Texture2D _copia = null!;
+    static Direct3D11CaptureFramePool _pool = null!;
+    static GraphicsCaptureSession _sessao = null!;
+
+    static void ComecarCaptura()
     {
         using var fab = DXGI.CreateDXGIFactory1<IDXGIFactory1>();
-        for (uint a = 0; fab.EnumAdapters1(a, out IDXGIAdapter1 ad).Success; a++)
-            for (uint o = 0; ad.EnumOutputs(o, out IDXGIOutput saida).Success; o++)
+        fab.EnumAdapters1(0, out IDXGIAdapter1 ad).CheckError();
+        Console.WriteLine("placa: " + ad.Description1.Description);
+        D3D11.D3D11CreateDevice(ad, DriverType.Unknown, DeviceCreationFlags.BgraSupport,
+            new[] { FeatureLevel.Level_11_0 }, out ID3D11Device? dev).CheckError();
+        _dev = dev!;
+        using (var mt = _dev.QueryInterface<ID3D11Multithread>()) mt.SetMultithreadProtected(true);
+        _copia = _dev.CreateTexture2D(new Texture2DDescription
+        {
+            Width = 1, Height = 1, MipLevels = 1, ArraySize = 1, Format = Format.R16G16B16A16_Float,
+            SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Staging, CPUAccessFlags = CpuAccessFlags.Read
+        });
+        using var dxgi = _dev.QueryInterface<IDXGIDevice>();
+        Marshal.ThrowExceptionForHR(CreateDirect3D11DeviceFromDXGIDevice(dxgi.NativePointer, out IntPtr abi));
+        var rt = MarshalInspectable<IDirect3DDevice>.FromAbi(abi);
+        var iid = new Guid("79C3F95B-31F7-4EC2-A464-632EF5D30760");
+        var item = GraphicsCaptureItem.FromAbi(GraphicsCaptureItem.As<IItemInterop>().CreateForMonitor(_mon, ref iid));
+        Console.WriteLine($"captura: '{item.DisplayName}' {item.Size.Width}x{item.Size.Height}");
+        _pool = Direct3D11CaptureFramePool.CreateFreeThreaded(rt, DirectXPixelFormat.R16G16B16A16Float, 2, item.Size);
+        _pool.FrameArrived += (p, _) =>
+        {
+            using var q = p.TryGetNextFrame();
+            if (q == null) return;
+            var idTex = new Guid("6f15aaf2-d208-4e89-9ab4-489535d34f9c");
+            using var tex = new ID3D11Texture2D(q.Surface.As<IAcesso>().GetInterface(ref idTex));
+            _dev.ImmediateContext.CopySubresourceRegion(_copia, 0, 0, 0, 0, tex, 0, new Vortice.Mathematics.Box(400, 400, 0, 401, 401, 1));
+            var map = _dev.ImmediateContext.Map(_copia, 0, MapMode.Read);
+            float v = (float)BitConverter.Int16BitsToHalf(Marshal.ReadInt16(map.DataPointer));
+            _dev.ImmediateContext.Unmap(_copia, 0);
+            lock (_quadros) _quadros.Add((q.SystemRelativeTime.TotalMilliseconds, v));
+        };
+        _sessao = _pool.CreateCaptureSession(item);
+        _sessao.StartCapture();
+    }
+
+    /// <summary>O que está guardado no registro do Windows (vale depois de reiniciar).</summary>
+    static string Registro()
+    {
+        try
+        {
+            using var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\GraphicsDrivers\MonitorDataStore");
+            if (k == null) return "sem chave";
+            return string.Join(" ", k.GetSubKeyNames().Select(n =>
             {
-                if (saida.Description.Monitor != _mon) continue;
-                Console.WriteLine($"placa: {ad.Description1.Description}");
-                D3D11.D3D11CreateDevice(ad, DriverType.Unknown, DeviceCreationFlags.BgraSupport,
-                    new[] { FeatureLevel.Level_11_0 }, out ID3D11Device? dev).CheckError();
-                using var s5 = saida.QueryInterface<IDXGIOutput5>();
-                using var dup = s5.DuplicateOutput1(dev!, new[] { Format.R16G16B16A16_Float });
-                using var copia = dev!.CreateTexture2D(new Texture2DDescription
-                {
-                    Width = 1, Height = 1, MipLevels = 1, ArraySize = 1, Format = Format.R16G16B16A16_Float,
-                    SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Staging,
-                    CPUAccessFlags = CpuAccessFlags.Read
-                });
-                while (!_parar)
-                {
-                    var r = dup.AcquireNextFrame(200, out OutduplFrameInfo info, out IDXGIResource res);
-                    if (r.Failure)
-                    {
-                        if (r.Code == unchecked((int)0x887A0027)) continue;   // sem quadro novo
-                        r.CheckError();
-                    }
-                    double t = _rel.Elapsed.TotalMilliseconds;
-                    using (var tex = res.QueryInterface<ID3D11Texture2D>())
-                        dev.ImmediateContext.CopySubresourceRegion(copia, 0, 0, 0, 0, tex, 0,
-                            new Vortice.Mathematics.Box(500, 500, 0, 501, 501, 1));
-                    var map = dev.ImmediateContext.Map(copia, 0, MapMode.Read);
-                    float v = (float)BitConverter.Int16BitsToHalf(Marshal.ReadInt16(map.DataPointer));
-                    dev.ImmediateContext.Unmap(copia, 0);
-                    res.Dispose();
-                    dup.ReleaseFrame();
-                    if (info.LastPresentTime != 0) lock (_quadros) _quadros.Add((t, v));
-                }
-                return;
-            }
-        throw new InvalidOperationException("saida do monitor nao encontrada");
+                using var m = k.OpenSubKey(n);
+                return $"{n}:{{{string.Join(",", m!.GetValueNames().Select(v => $"{v}={m.GetValue(v)}"))}}}";
+            }));
+        }
+        catch (Exception ex) { return ex.Message; }
     }
 
     static void Medir()
     {
         Thread.Sleep(1500);
-        new Thread(Capturar) { IsBackground = true }.Start();
+        ComecarCaptura();
         new Thread(() =>
         {
             while (!_parar)
@@ -181,11 +199,20 @@ static class Sonda
             var c = Stopwatch.StartNew(); int rc = Gravar(80, f); double ms = c.Elapsed.TotalMilliseconds;
             Thread.Sleep(1200);
             Resumo($"uma gravacao final={f}", new List<double> { ms }, rc, 80);
+            Console.WriteLine($"   registro depois de final={f}: {Registro()}");
         }
         // O boost dura? E o valor gravado com final=0 continua depois?
         Gravar(20, 1); Thread.Sleep(1000); Boost(80); Limpar(); Thread.Sleep(3000);
         Resumo("boost 80 e esperar 3 s", new List<double> { 0 }, 0, 80);
+        // final=0 e nada mais: a imagem fica ou volta? E um final=1 com o mesmo valor, depois?
+        Gravar(20, 1); Thread.Sleep(1000); Gravar(60, 0); Limpar(); Thread.Sleep(3000);
+        Resumo("final=0 em 60 e esperar 3 s", new List<double> { 0 }, 0, 60);
+        Gravar(20, 1); Thread.Sleep(1000); Boost(60); Gravar(60, 0); Thread.Sleep(1000); Limpar();
+        var c2 = Stopwatch.StartNew(); int rc2 = Gravar(60, 1); double ms2 = c2.Elapsed.TotalMilliseconds; Thread.Sleep(1200);
+        Resumo("boost+0 e depois final=1 com o mesmo valor", new List<double> { ms2 }, rc2, 60);
+        Console.WriteLine($"   registro no fim: {Registro()}");
         _parar = true;
+        _sessao.Dispose(); _pool.Dispose();
         Thread.Sleep(400);
     }
 
