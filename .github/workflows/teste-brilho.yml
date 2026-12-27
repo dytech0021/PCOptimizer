@@ -64,14 +64,7 @@ jobs:
       - name: Testar
         shell: pwsh
         run: |
-          $extra = switch ('${{ matrix.cenario }}') {
-            'hdr'             { @('--hdr') }
-            'umatela'         { @('--umatela') }
-            'umatela-autofix' { @('--umatela', '--autofix') }
-            'botoes'          { @('--botoes') }
-            default           { @() }
-          }
-          & teste/TesteBarra.exe --exe app/PCOptimizer.exe --rotulo '${{ matrix.versao }}' --limite 120 @extra
+          & teste/TesteBarra.exe --exe app/PCOptimizer.exe --rotulo '${{ matrix.versao }}' --cenario '${{ matrix.cenario }}' --limite 90
           exit $LASTEXITCODE
       - uses: actions/upload-artifact@v4
         if: always()

@@ -1,9 +1,10 @@
 // Abre o programa de verdade, arrasta as barras de brilho com o mouse e compara a
 // posição do ponteiro com a do botão da barra NOS PIXELS DA TELA — não com o que
 // o programa diz. Só roda na máquina de teste.
-//   TesteBarra --exe app\PCOptimizer.exe --rotulo v1.2.3 [--hdr] [--limite 200]
-//   TesteBarra --exe ... --umatela [--autofix]     o HDR sobrevive ao "Só esta"? (UmaTela.cs)
-//   TesteBarra --exe ... --botoes                  e aos botões de HDR e de acesso remoto?
+//   TesteBarra --exe app\PCOptimizer.exe --rotulo v1.2.3 --cenario X [--limite 200]
+//     comum | ddc | hdr           arrasta as barras de brilho
+//     umatela | umatela-autofix   o HDR sobrevive ao "Só esta" e ao Win+P? (UmaTela.cs)
+//     botoes                      e aos botões de HDR e de acesso remoto?
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -90,12 +91,15 @@ static unsafe partial class Teste
     {
         string Arg(string n, string p = "") { int i = Array.IndexOf(a, "--" + n); return i >= 0 && i + 1 < a.Length ? a[i + 1] : p; }
         string exe = Path.GetFullPath(Arg("exe", ".")), rotulo = Arg("rotulo", "app");
-        bool botoes = a.Contains("--botoes"), autofix = botoes || a.Contains("--autofix");
-        bool umaTela = botoes || a.Contains("--umatela"), hdr = umaTela || a.Contains("--hdr");
+        string cenario = Arg("cenario", "?");
+        bool botoes = cenario == "botoes", autofix = botoes || cenario == "umatela-autofix";
+        bool umaTela = botoes || autofix || cenario == "umatela", hdr = umaTela || cenario == "hdr";
         double limite = double.Parse(Arg("limite", "200"));
         SetProcessDpiAwarenessContext(new IntPtr(-4));
         timeBeginPeriod(1);
         if (a.Contains("--configuracoes")) return Configuracoes(Arg("cdb"));
+        if (!hdr && cenario is not ("comum" or "ddc")) throw new ArgumentException("cenario desconhecido: " + cenario);
+        Diz($"cenario {cenario}, programa {rotulo}");
 
         if (hdr) LigarHdr();
         if (umaTela) PrepararUmaTela(autofix);
@@ -123,8 +127,7 @@ static unsafe partial class Teste
         finally { try { p.Kill(true); } catch { } }
 
         MostrarLog();
-        string titulo = $"{rotulo}{(hdr ? " HDR" : "")}{(Environment.GetEnvironmentVariable("DDC_MS") is { Length: > 0 } d ? $" DDC {d} ms" : "")}";
-        if (umaTela) titulo += botoes ? " botoes + corrigir sozinho" : autofix ? " uma tela + corrigir sozinho" : " uma tela";
+        string titulo = $"{rotulo} / {cenario}";
         Console.WriteLine($"::notice title={titulo}::{string.Join("%0A", _resumo)}");
         if (_falhas.Count == 0) { Console.WriteLine("PASSOU"); return 0; }
         Console.WriteLine($"::error title={titulo}::{string.Join("%0A", _falhas)}");
@@ -205,9 +208,10 @@ static unsafe partial class Teste
         double x = b.Tela.Centro();
         var piores = new List<(string N, double Atraso, double Parado)>();
 
-        void Arrasta(string nome, params (double Pct, double Ms)[] caminho)
+        void Arrasta(string nome, params (double Pct, double Ms)[] caminho) => ArrastaDe(nome, null, caminho);
+        void ArrastaDe(string nome, double? pega, params (double Pct, double Ms)[] caminho)
         {
-            var r = Arrastar(b, caminho);
+            var r = Arrastar(b, pega, caminho);
             piores.Add((nome, r.Atraso, r.Parado));
             Diz($"   {nome,-28} atraso max {r.Atraso,5:N0} ms (p95 {r.P95,4:N0}) | botao parado ate {r.Parado,5:N0} ms | " +
                 $"{r.Fps,3:N0} posicoes/s | fim: ponteiro {r.FimPonteiro:N1}% tela {r.FimTela:N1}% valor {b.Valor:N1}%");
@@ -219,6 +223,8 @@ static unsafe partial class Teste
         Arrasta("rapido", (15, 350));
         Arrasta("vai e volta segurando", (80, 250), (20, 250), (80, 250), (20, 250), (80, 250), (20, 250), (80, 250), (40, 250));
         for (int i = 1; i <= 8; i++) Arrasta($"arrasta e solta {i}", (i % 2 == 1 ? 75 : 25, 200));
+        // Aperta na barra longe do botão, que tem de pular para lá e seguir o mouse.
+        for (int i = 1; i <= 4; i++) ArrastaDe($"pega longe do botao {i}", i % 2 == 1 ? 80 : 20, (i % 2 == 1 ? 35 : 65, 300));
         Arrasta("tremendo", Enumerable.Range(0, 40).Select(i => (40.0 + i * 0.8 + (i % 2) * 3, 40.0)).ToArray());
         Thread.Sleep(800);
 
@@ -228,9 +234,9 @@ static unsafe partial class Teste
         Conferir(b);
     }
 
-    static (double Atraso, double P95, double Parado, double Fps, double FimPonteiro, double FimTela) Arrastar(Barra b, (double Pct, double Ms)[] caminho)
+    static (double Atraso, double P95, double Parado, double Fps, double FimPonteiro, double FimTela) Arrastar(Barra b, double? pega, (double Pct, double Ms)[] caminho)
     {
-        double x = b.Tela.Centro();
+        double x = pega is { } longe ? Math.Round(b.X(longe)) : b.Tela.Centro();
         if (double.IsNaN(x)) x = b.X(b.Valor);
         SetCursorPos((int)Math.Round(x), b.Y); Thread.Sleep(60);
         _ponteiro.Clear(); _visto.Clear();
@@ -241,8 +247,9 @@ static unsafe partial class Teste
         }) { Priority = ThreadPriority.Highest };
         camera.Start();
 
-        mouse_event(2, 0, 0, 0, UIntPtr.Zero); Thread.Sleep(30);
         double de = x, inicio = Agora; int ultimo = int.MinValue;
+        _ponteiro.Add((inicio, x));
+        mouse_event(2, 0, 0, 0, UIntPtr.Zero); Thread.Sleep(30);
         foreach (var (pct, ms) in caminho)
         {
             double ate = b.X(pct), t0 = Agora, t;
@@ -335,7 +342,7 @@ static unsafe partial class Teste
         string pasta = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PCOptimizer", "logs");
         if (!Directory.Exists(pasta)) return;
         foreach (string f in Directory.GetFiles(pasta))
-            foreach (string l in File.ReadLines(f).Where(l => l.Contains("Brilho") || l.Contains("Monitores:") || l.Contains("HDR") || l.Contains("AutoFix") || l.Contains("Vigia") || l.Contains("Desenho") || l.Contains("ERRO") || l.Contains("ERROR") || l.Contains("WARN")).TakeLast(30))
+            foreach (string l in File.ReadLines(f).Where(l => l.Contains("Brilho") || l.Contains("Monitores:") || l.Contains("HDR") || l.Contains("AutoFix") || l.Contains("Vigia") || l.Contains("ERRO") || l.Contains("ERROR") || l.Contains("WARN")).TakeLast(30))
                 Console.WriteLine("log: " + l);
     }
 }

@@ -233,12 +233,7 @@ namespace PCOptimizer.Views
             brightness = new LatestValueSender(entry.Name, v => SendBrightness(mc, brightness, v),
                 v => SettleBrightness(mc, v), mc.HdrEnabled ? HdrSettleMs : DdcConfirmMs)
                 { MinIntervalMs = mc.HdrEnabled ? 0 : CableIntervalMs };
-            var drawing = new DrawMeter(entry.Name);
-            WatchGrab(sliderB, held =>
-            {
-                drawing.Run(held);
-                if (mc.HdrEnabled) brightness.Held = held;
-            });
+            if (mc.HdrEnabled) WatchGrab(sliderB, held => brightness.Held = held);
             int lastBrightness = (int)Math.Round(sliderB.Value);
             sliderB.ValueChanged += (_, ev) =>
             {
