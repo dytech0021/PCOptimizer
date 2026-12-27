@@ -54,7 +54,7 @@ namespace PCOptimizer.Services
         {
             int? sent = null;
             int count = 0, failures = 0;
-            long total = 0, worst = 0;
+            long total = 0, worst = 0, settling = 0;
             while (true)
             {
                 int value;
@@ -79,17 +79,18 @@ namespace PCOptimizer.Services
                 catch (Exception ex) { Logger.Error(ex, "Envio/" + name); }
                 int took = (int)clock.ElapsedMilliseconds;
                 sent = value;
+                if (!ok) failures++;
 
                 if (last)
                     lock (_gate)
                     {
                         if (_wanted != value) continue;   // mexeu de novo: segue
                         _running = false;
+                        settling = took;
                         break;
                     }
 
                 count++;
-                if (!ok) failures++;
                 total += took;
                 worst = Math.Max(worst, took);
 
@@ -99,7 +100,7 @@ namespace PCOptimizer.Services
             // O tempo de cada envio depende do monitor: sem isto no log, só dá para adivinhar.
             if (count >= 5 || failures > 0)
                 Logger.Info($"Brilho/{name}: {count} envio(s), média {total / Math.Max(1, count)} ms, " +
-                            $"pior {worst} ms, {failures} falha(s), final {sent}%");
+                            $"pior {worst} ms, {failures} falha(s), final {sent}% em {settling} ms");
         }
     }
 }
