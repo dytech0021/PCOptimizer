@@ -10,7 +10,7 @@ name: Teste da barra de brilho
 on:
   push:
     branches: [ 'claude/**' ]
-    paths: [ 'PCOptimizer/**', 'tools/ui-test/TesteBarra/**', 'tools/ui-test/*.*', '.github/workflows/teste-brilho.yml' ]
+    paths: [ 'PCOptimizer/**', 'tools/ui-test/TesteBarra/**', '!tools/ui-test/TesteBarra/Configuracoes.cs', 'tools/ui-test/*.*', '.github/workflows/teste-brilho.yml' ]
   workflow_dispatch:
 
 permissions:

@@ -58,7 +58,22 @@ static unsafe partial class Teste
                 catch { ClicarComMouse(hdr); }
                 Thread.Sleep(5000);
             }
-            barra = Achar(Janela()!, ControlType.Slider, "SDR", "content brightness", "Brightness balance");
+            // A página abre num monitor qualquer: escolhe na lista o que está em HDR.
+            var lista = Achar(Janela()!, ControlType.ComboBox, "display");
+            if (lista != null)
+            {
+                ((ExpandCollapsePattern)lista.GetCurrentPattern(ExpandCollapsePattern.Pattern)).Expand();
+                Thread.Sleep(1500);
+                var item = AutomationElement.RootElement.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ListItem))
+                    .Cast<AutomationElement>().FirstOrDefault(e => Nome(e).Contains("VDD"));
+                Console.WriteLine("monitor na lista: " + (item == null ? "(nao achei)" : Nome(item)));
+                if (item != null) ((SelectionItemPattern)item.GetCurrentPattern(SelectionItemPattern.Pattern)).Select();
+                Thread.Sleep(500);
+                try { ((ExpandCollapsePattern)lista.GetCurrentPattern(ExpandCollapsePattern.Pattern)).Collapse(); } catch { }
+                Thread.Sleep(3000);
+            }
+            barra = Janela()!.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Slider))
+                .Cast<AutomationElement>().FirstOrDefault(e => Nome(e) != "Seek");
         }
         Foto("config-hdr");
         Listar(Janela()!);
