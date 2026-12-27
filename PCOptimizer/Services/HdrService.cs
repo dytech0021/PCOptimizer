@@ -433,11 +433,21 @@ namespace PCOptimizer.Services
             if (monitor == IntPtr.Zero) return false;
             try
             {
-                return DwmpSDRToHDRBoost(monitor, SdrLevel(percent) / 1000.0) == 0
-                    && WriteSdrLevel(adapterIdLow, adapterIdHigh, targetId, percent, final: false);
+                if (Comparativo == "nada") return true;
+                if (DwmpSDRToHDRBoost(monitor, SdrLevel(percent) / 1000.0) != 0) return false;
+                if (Comparativo == "vivo") return true;
+                if (Comparativo == "vivo250")
+                {
+                    if (Environment.TickCount64 - _guardado < 250) return true;
+                    _guardado = Environment.TickCount64;
+                }
+                return WriteSdrLevel(adapterIdLow, adapterIdHigh, targetId, percent, final: false);
             }
             catch (Exception ex) when (ex is EntryPointNotFoundException or DllNotFoundException) { return false; }
         }
+
+        private static readonly string? Comparativo = Environment.GetEnvironmentVariable("PCO_COMPARATIVO");
+        private static long _guardado;
 
         private static uint SdrLevel(double percent) =>
             (uint)Math.Round(1000 + Math.Clamp(percent, 0, 100) * 50);

@@ -19,20 +19,26 @@ permissions:
 
 jobs:
   brilho:
-    name: ${{ matrix.versao }} / ${{ matrix.cenario }}
+    name: ${{ matrix.versao }} / ${{ matrix.cenario }} ${{ matrix.modo }} ${{ matrix.vez }}
     runs-on: windows-2025
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         versao: [ atual ]      # este código
-        cenario: [ comum, hdr, ddc, umatela, umatela-autofix, botoes ]
+        cenario: [ botoes ]
         include:               # o último publicado com os defeitos, para comparar
-          - { versao: v1.104.1, cenario: hdr }
-          - { versao: v1.104.1, cenario: umatela }
-          - { versao: v1.104.1, cenario: umatela-autofix }
+          - { versao: atual, cenario: hdr, modo: hoje }
+          - { versao: atual, cenario: hdr, modo: hoje, vez: 2 }
           - { versao: v1.104.1, cenario: botoes }
+          - { versao: atual, cenario: hdr, modo: vivo }
+          - { versao: atual, cenario: hdr, modo: vivo, vez: 2 }
+          - { versao: atual, cenario: hdr, modo: vivo250 }
+          - { versao: atual, cenario: hdr, modo: vivo250, vez: 2 }
+          - { versao: atual, cenario: hdr, modo: nada }
+          - { versao: atual, cenario: hdr, modo: nada, vez: 2 }
     env:
+      PCO_COMPARATIVO: ${{ matrix.modo }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v4
@@ -69,5 +75,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: tela-${{ matrix.versao }}-${{ matrix.cenario }}
+          name: tela-${{ matrix.versao }}-${{ matrix.cenario }}-${{ matrix.modo }}-${{ matrix.vez }}
           path: tela-*.png

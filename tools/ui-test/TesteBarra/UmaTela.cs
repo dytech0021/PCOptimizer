@@ -90,6 +90,31 @@ static unsafe partial class Teste
     static AutomationElement? JanelaDoPrograma(Process p, string nome) => AutomationElement.RootElement.FindFirst(TreeScope.Descendants,
         new AndCondition(new PropertyCondition(AutomationElement.ProcessIdProperty, p.Id), new PropertyCondition(AutomationElement.NameProperty, nome)));
 
+    /// <summary>A pergunta do programa: a janela principal tem o mesmo título, a pergunta tem os botões.</summary>
+    static AutomationElement? BotaoDaPergunta(Process p, string titulo, string botao)
+    {
+        foreach (AutomationElement j in AutomationElement.RootElement.FindAll(TreeScope.Descendants, new AndCondition(
+                     new PropertyCondition(AutomationElement.ProcessIdProperty, p.Id),
+                     new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Window),
+                     new PropertyCondition(AutomationElement.NameProperty, titulo))))
+            if (Botao(j, botao) is { } b) return b;
+        return null;
+    }
+
+    /// <summary>Botão pelo Id, já habilitado; abre "Modos de exibição" se for preciso.</summary>
+    static AutomationElement BotaoRemoto(AutomationElement janela, string id)
+    {
+        AutomationElement? b = null;
+        bool Pronto() => (b = PorId(janela, id)) != null && b.Current.IsEnabled;
+        if (!Ate(Pronto, 3))
+        {
+            if (b == null) ClicarComMouse(janela.FindFirst(TreeScope.Descendants,
+                new PropertyCondition(AutomationElement.NameProperty, "Modos de exibição")));
+            if (!Ate(Pronto, 12)) { Foto("sem-" + id); throw new InvalidOperationException($"sem o botao {id}"); }
+        }
+        return b!;
+    }
+
     static bool Ate(Func<bool> pronto, int segundos)
     {
         for (double t0 = Agora; Agora - t0 < segundos * 1000; Thread.Sleep(100)) if (pronto()) return true;
@@ -118,24 +143,23 @@ static unsafe partial class Teste
         Vigiar("depois de ligar no botao", 9);
 
         // 2. Modo Acesso Remoto, respondendo "Sim".
-        Clicar(PorId(janela, "BtnRemoteMode") ?? throw new InvalidOperationException("sem o botao do modo remoto"));
-        AutomationElement? pergunta = null;
-        Ate(() => (pergunta = JanelaDoPrograma(p, "PC Optimizer")) != null && Botao(pergunta, "Yes") != null, 8);
-        if (pergunta == null || Botao(pergunta, "Yes") is not { } sim) { _falhas.Add("o modo remoto nao perguntou"); Foto("botoes-sem-pergunta"); return; }
-        Clicar(sim);
+        Clicar(BotaoRemoto(janela, "BtnRemoteMode"));
+        AutomationElement? sim = null;
+        if (!Ate(() => (sim = BotaoDaPergunta(p, "PC Optimizer", "Yes")) != null, 10)) { _falhas.Add("o modo remoto nao perguntou"); Foto("botoes-sem-pergunta"); return; }
+        Clicar(sim!);
         Passo("modo remoto fica com uma tela", Ate(() => Screen.AllScreens.Length == 1, 10));
         Vigiar("modo remoto", 20);
-        Clicar(PorId(janela, "BtnRemoteMode")!);
+        Clicar(BotaoRemoto(janela, "BtnRemoteMode"));
         Passo("sair do modo remoto traz as telas", Ate(() => Screen.AllScreens.Length > 1, 15));
         Vigiar("fora do modo remoto", 14);
 
         // 3. Calibrar → "Somente a tela principal", ida e volta.
-        Ate(() => PorId(janela, "BtnRemoteTune") is { } b && b.Current.IsEnabled, 8);
-        Clicar(PorId(janela, "BtnRemoteTune")!);
+        Clicar(BotaoRemoto(janela, "BtnRemoteTune"));
         AutomationElement? ajustes = null;
         Ate(() => (ajustes = JanelaDoPrograma(p, "Acesso Remoto — ajustes finos")) != null, 8);
         if (ajustes == null) { _falhas.Add("os ajustes finos nao abriram"); return; }
         Thread.Sleep(1500);
+        Foto("ajustes-finos");
         ClicarComMouse(PorId(ajustes, "ChkSingle")!);
         Passo("ajuste fino fica com uma tela", Ate(() => Screen.AllScreens.Length == 1, 10));
         Vigiar("ajuste fino, uma tela", 9);
