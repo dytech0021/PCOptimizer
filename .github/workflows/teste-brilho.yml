@@ -1,5 +1,10 @@
 name: Teste da barra de brilho
 
+# Abre o programa de verdade num Windows de verdade e arrasta as barras com o
+# mouse, conferindo pelos PIXELS se o botão acompanha o ponteiro:
+#   comum  — brilho por software (a máquina de teste não tem DDC/CI)
+#   hdr    — monitor virtual com HDR ligado, pela chamada real do Windows
+#   ddc    — monitor simulado que demora a obedecer (dxva2.dll falsa)
 on:
   push:
     branches: [ 'claude/**' ]
@@ -11,31 +16,51 @@ permissions:
 
 jobs:
   brilho:
-    runs-on: windows-latest
-    timeout-minutes: 15
+    name: ${{ matrix.versao }} / ${{ matrix.cenario }}
+    runs-on: windows-2025
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        versao: [ atual ]   # acrescente uma tag (ex.: v1.104.1) para comparar
+        versao: [ atual, v1.104.1 ]   # tag = programa publicado, para comparar
+        cenario: [ comum, hdr, ddc ]
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
-        if: matrix.versao == 'atual'
         with:
           dotnet-version: '10.0.x'
-      - name: Compilar
+      - name: Compilar o teste
+        run: dotnet build tools/ui-test/TesteBarra/TesteBarra.csproj -c Release -o teste
+      - name: Compilar o programa
         if: matrix.versao == 'atual'
         run: dotnet publish PCOptimizer/PCOptimizer.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o app
-      - name: Baixar versao publicada
+      - name: Baixar o programa publicado
         if: matrix.versao != 'atual'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release download ${{ matrix.versao }} -p PCOptimizer.exe -D app
-      - name: Mexer na barra
+      - name: Sem internet para o programa
         shell: powershell
-        run: tools/ui-test/brilho.ps1 -Exe "$PWD\app\PCOptimizer.exe" -Label "${{ matrix.versao }}"
+        run: New-NetFirewallRule -DisplayName teste -Direction Outbound -Program "$PWD\app\PCOptimizer.exe" -Action Block | Out-Null
+      - name: Monitor virtual com HDR
+        if: matrix.cenario == 'hdr'
+        shell: powershell
+        run: tools/ui-test/monitor-virtual.ps1
+      - name: Monitor lento simulado
+        if: matrix.cenario == 'ddc'
+        shell: pwsh
+        run: |
+          gcc -O2 -shared -o app/dxva2.dll tools/ui-test/dxva2-falsa.c -luser32
+          "DDC_MS=80" >> $env:GITHUB_ENV
+          "DDC_LOG=$PWD\ddc.log" >> $env:GITHUB_ENV
+      - name: Arrastar as barras
+        shell: pwsh
+        run: |
+          $extra = if ('${{ matrix.cenario }}' -eq 'hdr') { '--hdr' }
+          & teste/TesteBarra.exe --exe app/PCOptimizer.exe --rotulo '${{ matrix.versao }}' $extra
+          exit $LASTEXITCODE
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: tela-${{ matrix.versao }}
+          name: tela-${{ matrix.versao }}-${{ matrix.cenario }}
           path: tela-*.png
